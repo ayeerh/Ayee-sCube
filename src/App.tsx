@@ -99,6 +99,9 @@ import {
 } from './theme/studioTheme';
 
 const STORAGE_KEY = 'ayeescube_cube_state_v2';
+const RAW_APP_VERSION = String(import.meta.env.VITE_APP_VERSION ?? '').trim().replace(/^v/i, '');
+const APP_BUILD_SHA = String(import.meta.env.VITE_APP_BUILD_SHA ?? '').trim().slice(0, 7);
+const APP_VERSION_LABEL = RAW_APP_VERSION ? `v${RAW_APP_VERSION}` : 'v1.0.0';
 
 function loadSavedCube(): CubeFacelets {
   const defaultScramble = applyMoves(createSolvedCube(), ['R', 'U', "R'", 'F', 'R2', "D'", 'L', 'B', 'U2', "F'"]);
@@ -1664,12 +1667,13 @@ export default function App() {
       {/* Compact Single-Row Top Bar (Mobile/Tablet: Brand + Theme + Flags + CTA · Desktop >=1024px: 3-Zone Header) */}
       <header className="shrink-0 w-full max-w-full overflow-x-clip pt-safe bg-[var(--studio-surface)] border-b border-[var(--studio-border)] z-30">
         <div className="h-14 w-full flex items-center justify-between gap-2 lg:gap-6 px-3 sm:px-5 lg:px-6">
-          {/* Zone 1: Brand Logo */}
+          {/* Zone 1: Brand Logo + Version Series */}
           <button
             type="button"
             onClick={() => setView('studio')}
             aria-label={t.nav.homeAria}
-            className="inline-flex items-center shrink-0 cursor-pointer focus:outline-none"
+            title={APP_BUILD_SHA ? `${APP_VERSION_LABEL} (${APP_BUILD_SHA})` : APP_VERSION_LABEL}
+            className="flex flex-col items-start justify-center shrink-0 cursor-pointer focus:outline-none py-0.5"
           >
             <img
               src={ayeescubeLogo}
@@ -1677,8 +1681,11 @@ export default function App() {
               width={116}
               height={56}
               draggable={false}
-              className="h-10 sm:h-11 w-auto max-w-[126px] sm:max-w-[152px] object-contain select-none shrink-0"
+              className="h-8 sm:h-9 w-auto max-w-[116px] sm:max-w-[140px] object-contain select-none shrink-0"
             />
+            <span className="mt-0.5 pl-0.5 text-[9.5px] sm:text-[10px] leading-none font-mono font-semibold tracking-tight text-[var(--studio-ink-muted)] tabular-nums">
+              {APP_VERSION_LABEL}
+            </span>
           </button>
 
           {/* Zone 2: Clean Single-Line Nav Links (Desktop >=1024px; Phone & Tablet use bottom thumb nav bar) */}

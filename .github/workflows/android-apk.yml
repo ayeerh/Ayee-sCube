@@ -80,6 +80,7 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android | grep -E "SHA1:|SHA256:" || true
 
       - name: Build debug APK (always works free, no secrets needed)
         working-directory: android
