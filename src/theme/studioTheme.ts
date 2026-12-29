@@ -106,13 +106,13 @@ export const STUDIO_THEMES: Record<StudioThemeId, StudioThemeOption> = {
 };
 
 export const STUDIO_THEME_ORDER: StudioThemeId[] = [
+  'kinetic',
   'obsidian',
   'midnight',
-  'kinetic',
   'slate',
   'cloud',
 ];
-export const THEME_STORAGE_KEY = 'ayeescube_studio_theme_v1';
+export const THEME_STORAGE_KEY = 'ayeescube_studio_theme_v2';
 
 export function loadSavedTheme(): StudioThemeId {
   try {
@@ -129,5 +129,5 @@ export function loadSavedTheme(): StudioThemeId {
   } catch {
     // ignore storage errors
   }
-  return 'obsidian';
+  return 'kinetic';
 }

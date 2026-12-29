@@ -30,9 +30,10 @@ if (missingPerms.length > 0) {
   console.log('Added camera permissions to AndroidManifest.xml');
 }
 
-// 2. Replace default Capacitor launcher icons with Ayee'sCube PNG icons (skip adaptive XML so PNGs display cleanly)
+// 2. Replace default Capacitor launcher icons with proper Adaptive Icons + full-bleed dark fallback PNGs (zero white border)
 const icon512 = path.join(root, 'public', 'pwa-512x512.png');
 const icon192 = path.join(root, 'public', 'pwa-192x192.png');
+const iconFg = path.join(root, 'public', 'android-icon-foreground.png');
 const iconMask = path.join(root, 'public', 'pwa-maskable-512x512.png');
 
 if (fs.existsSync(icon512) && fs.existsSync(icon192)) {
@@ -44,32 +45,36 @@ if (fs.existsSync(icon512) && fs.existsSync(icon192)) {
     { name: 'mipmap-xxxhdpi', src: icon512 },
   ];
 
+  const fgSource = fs.existsSync(iconFg)
+    ? iconFg
+    : fs.existsSync(iconMask)
+    ? iconMask
+    : icon512;
+
   for (const { name, src } of mipmapDirs) {
     const dir = path.join(resDir, name);
     fs.mkdirSync(dir, { recursive: true });
     fs.copyFileSync(src, path.join(dir, 'ic_launcher.png'));
     fs.copyFileSync(src, path.join(dir, 'ic_launcher_round.png'));
-    fs.copyFileSync(
-      fs.existsSync(iconMask) ? iconMask : src,
-      path.join(dir, 'ic_launcher_foreground.png'),
-    );
+    fs.copyFileSync(fgSource, path.join(dir, 'ic_launcher_foreground.png'));
   }
 
-  // Set adaptive icon background color to match Ayee'sCube dark studio theme (#111318)
+  // Set adaptive icon background color to match Ayee'sCube dark obsidian icon (#0B0D10)
   const bgValuesPath = path.join(resDir, 'values', 'ic_launcher_background.xml');
   fs.mkdirSync(path.dirname(bgValuesPath), { recursive: true });
   fs.writeFileSync(
     bgValuesPath,
-    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#111318</color>\n</resources>\n`,
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0B0D10</color>\n</resources>\n`,
     'utf8',
   );
 
-  // Remove any-dpi XML wrappers so Android renders the clean Ayee'sCube PNG launcher icons across all API levels
+  // Write API 26+ adaptive icon XMLs so modern Android launchers render edge-to-edge dark squircle/circle without shrinking onto a white plate
   const anyDpiDir = path.join(resDir, 'mipmap-anydpi-v26');
-  if (fs.existsSync(anyDpiDir)) {
-    fs.rmSync(anyDpiDir, { recursive: true, force: true });
-  }
-  console.log("Applied Ayee'sCube Android launcher icons");
+  fs.mkdirSync(anyDpiDir, { recursive: true });
+  const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_background" />\n    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n</adaptive-icon>\n`;
+  fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
+  fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
+  console.log("Applied Ayee'sCube adaptive Android launcher icons");
 }
 
 // 3. Patch MainActivity.java to request runtime CAMERA permission on Android 6+ so WebView getUserMedia works smoothly

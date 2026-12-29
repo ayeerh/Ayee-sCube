@@ -1214,6 +1214,9 @@ export default function App() {
 
   const is3DView = stageView === 'studio' || stageView === 'guide';
   const dockBodyRef = useRef<HTMLDivElement | null>(null);
+  const moveStripRef = useRef<HTMLDivElement | null>(null);
+  const moveButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const moveStripScrollAnimRef = useRef<number | null>(null);
   const [dockBodyHeight, setDockBodyHeight] = useState(148);
   const [skinPanelHeight, setSkinPanelHeight] = useState(0);
   const [mobileGuideHeight, setMobileGuideHeight] = useState(0);
@@ -1269,12 +1272,19 @@ export default function App() {
     }
   });
 
+  const topObscuredPx = is3DView
+    ? speedTimerTarget
+      ? 56
+      : solveError
+      ? 52
+      : 8
+    : 0;
   const bottomObscuredPx = is3DView
     ? (dockOpen ? dockBodyHeight : 0) +
       (!isLgDesktop && hasGuideMoves ? 66 : 0) +
       (skinDrawerTarget ? skinPanelHeight : 0) +
       (mobileGuideTarget ? mobileGuideHeight : 0) +
-      28
+      16
     : 0;
   const rightObscuredPx =
     is3DView && isLgDesktop && hasGuideMoves && guidePanelOpen
@@ -1356,7 +1366,7 @@ export default function App() {
   );
 
   const desktopMiniShiftYRef = useSmoothNumberRef<HTMLDivElement>(
-    -bottomObscuredPx * 0.5,
+    (topObscuredPx - bottomObscuredPx) * 0.5,
     (el, val) => {
       el.style.transform = `translate3d(0, ${val.toFixed(2)}px, 0)`;
     },
@@ -1407,6 +1417,73 @@ export default function App() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [mobileGuideReveal.mounted, mobileGuideReveal.ref, stepIndex]);
+
+  // Keep the active move button centered in the horizontal move strip with smooth ease-out sliding
+  useEffect(() => {
+    if (moveStripScrollAnimRef.current !== null) {
+      cancelAnimationFrame(moveStripScrollAnimRef.current);
+      moveStripScrollAnimRef.current = null;
+    }
+    if (stageView !== 'guide' || !dockOpen || solutionMoves.length === 0) return;
+
+    const container = moveStripRef.current;
+    if (!container) return;
+    if (container.scrollWidth <= container.clientWidth + 1) return;
+
+    const targetIdx = Math.max(0, Math.min(stepIndex, solutionMoves.length - 1));
+    const btn = moveButtonRefs.current[targetIdx];
+    if (!btn) return;
+
+    const maxScroll = container.scrollWidth - container.clientWidth;
+    const rawTarget = btn.offsetLeft - container.clientWidth * 0.5 + btn.offsetWidth * 0.5;
+    const targetScroll = Math.max(0, Math.min(maxScroll, rawTarget));
+    const startScroll = container.scrollLeft;
+    const delta = targetScroll - startScroll;
+
+    if (Math.abs(delta) < 1) {
+      container.scrollLeft = targetScroll;
+      return;
+    }
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) {
+      container.scrollLeft = targetScroll;
+      return;
+    }
+
+    const durationMs =
+      Math.abs(delta) > container.clientWidth * 0.6
+        ? 340
+        : playSpeed >= 3
+        ? 170
+        : playSpeed >= 1.5
+        ? 220
+        : 280;
+    const startTime = performance.now();
+
+    const stepScroll = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      container.scrollLeft = startScroll + delta * eased;
+      if (t < 1) {
+        moveStripScrollAnimRef.current = requestAnimationFrame(stepScroll);
+      } else {
+        moveStripScrollAnimRef.current = null;
+      }
+    };
+
+    moveStripScrollAnimRef.current = requestAnimationFrame(stepScroll);
+
+    return () => {
+      if (moveStripScrollAnimRef.current !== null) {
+        cancelAnimationFrame(moveStripScrollAnimRef.current);
+        moveStripScrollAnimRef.current = null;
+      }
+    };
+  }, [dockOpen, playSpeed, solutionMoves.length, stageView, stepIndex]);
 
   const navItems: { id: AppView; label: string; shortLabel: string; icon: React.FC<{ className?: string }> }[] = [
     { id: 'studio', label: t.nav.studio, shortLabel: t.nav.studioShort, icon: Box },
@@ -1512,7 +1589,7 @@ export default function App() {
               >
                 <span
                   className="w-3.5 h-3.5 rounded-full border border-black/20 dark:border-white/25 shrink-0"
-                  style={{ backgroundColor: activeTheme.swatchHex }}
+                  style={{ background: activeTheme.swatchGradient ?? activeTheme.swatchHex }}
                 />
                 <Palette className="w-3.5 h-3.5 text-[var(--studio-ink-muted)] hidden sm:block" />
                 <span className="hidden xl:inline">{t.themes[activeTheme.id]}</span>
@@ -1629,6 +1706,7 @@ export default function App() {
             showLetters={showLetters}
             theme={activeTheme}
             lighting3D={lighting3D}
+            topObscuredPx={topObscuredPx}
             bottomObscuredPx={bottomObscuredPx}
             rightObscuredPx={rightObscuredPx}
             allowSliceDrag={!isAnimating && is3DView}
@@ -1756,7 +1834,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Speed Mode Live Stopwatch — Smoothly revealed above the 3D cube */}
+          {/* Speed Mode Live Stopwatch — Slim single-row bar cleared above the 3D cube */}
           {speedTimerReveal.mounted && (
             <div
               ref={speedTimerReveal.ref}
@@ -1764,10 +1842,10 @@ export default function App() {
               style={{
                 left: `calc(50% - ${rightObscuredPx * 0.5}px)`,
               }}
-              className="absolute top-3 z-20 will-change-[transform,opacity]"
+              className="absolute top-2.5 z-20 max-w-[calc(100%-24px)] will-change-[transform,opacity]"
             >
               <div
-                className={`flex items-center gap-3 rounded-2xl border px-3.5 py-2 shadow-lg backdrop-blur-md transition-colors duration-300 ${
+                className={`h-9 inline-flex items-center gap-2 sm:gap-2.5 rounded-full border px-3 sm:px-3.5 shadow-md backdrop-blur-md transition-colors duration-300 ${
                   guideComplete && speedElapsedMs > 0
                     ? 'border-emerald-500/45 bg-emerald-50/95 dark:bg-emerald-950/90 text-emerald-900 dark:text-emerald-100'
                     : speedRunning
@@ -1776,7 +1854,7 @@ export default function App() {
                 }`}
               >
                 <Timer
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     guideComplete && speedElapsedMs > 0
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : speedRunning
@@ -1784,27 +1862,23 @@ export default function App() {
                       : 'text-[var(--studio-ink-muted)]'
                   }`}
                 />
-                <div className="flex flex-col leading-none">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider opacity-75">
-                    {guideComplete && speedElapsedMs > 0
-                      ? t.guide.speedTimerDone
-                      : t.guide.speedTimerLabel}
-                  </span>
-                  <div className="flex items-baseline gap-2 mt-0.5">
-                    <span className="font-mono text-lg sm:text-xl font-bold tabular-nums tracking-tight">
-                      {speedElapsedMs >= 60000
-                        ? `${Math.floor(speedElapsedMs / 60000)}:${((speedElapsedMs % 60000) / 1000)
-                            .toFixed(2)
-                            .padStart(5, '0')}`
-                        : `${(speedElapsedMs / 1000).toFixed(2)}s`}
-                    </span>
-                    <span className="font-mono text-[11px] font-medium opacity-75 tabular-nums whitespace-nowrap">
-                      {speedElapsedMs > 100 && stepIndex > 0
-                        ? t.guide.speedTimerTps((stepIndex / (speedElapsedMs / 1000)).toFixed(1))
-                        : t.guide.speedTimerMoves(solutionMoves.length)}
-                    </span>
-                  </div>
-                </div>
+                <span className="text-[10px] font-semibold uppercase tracking-wider opacity-75 whitespace-nowrap truncate">
+                  {guideComplete && speedElapsedMs > 0
+                    ? t.guide.speedTimerDone
+                    : t.guide.speedTimerLabel}
+                </span>
+                <span className="font-mono text-sm sm:text-base font-bold tabular-nums tracking-tight whitespace-nowrap">
+                  {speedElapsedMs >= 60000
+                    ? `${Math.floor(speedElapsedMs / 60000)}:${((speedElapsedMs % 60000) / 1000)
+                        .toFixed(2)
+                        .padStart(5, '0')}`
+                    : `${(speedElapsedMs / 1000).toFixed(2)}s`}
+                </span>
+                <span className="font-mono text-[11px] font-medium opacity-75 tabular-nums whitespace-nowrap">
+                  {speedElapsedMs > 100 && stepIndex > 0
+                    ? t.guide.speedTimerTps((stepIndex / (speedElapsedMs / 1000)).toFixed(1))
+                    : t.guide.speedTimerMoves(solutionMoves.length)}
+                </span>
                 {speedElapsedMs > 0 && !isPlaying && (
                   <button
                     type="button"
@@ -1812,9 +1886,9 @@ export default function App() {
                     disabled={isAnimating}
                     aria-label={t.guide.speedTimerResetAria}
                     title={t.guide.speedTimerResetAria}
-                    className="ml-0.5 p-1.5 rounded-lg border border-current/15 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 transition-colors cursor-pointer"
+                    className="ml-0.5 p-1 rounded-full border border-current/15 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3 h-3" />
                   </button>
                 )}
               </div>
@@ -2392,32 +2466,33 @@ export default function App() {
                         {/* Row 1: Step Counter + Active Instruction + Guide Toggle + Playback Controls */}
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-4">
                           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            {activeMoveNotation && !guideComplete ? (
-                              <MoveDiagram notation={activeMoveNotation} size={40} />
-                            ) : null}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                                  <span className="font-mono tabular-nums font-semibold text-blue-600 dark:text-blue-400">
-                                    {t.studio.stepOf(
-                                      Math.min(stepIndex + (guideComplete ? 0 : 1), solutionMoves.length),
-                                      solutionMoves.length,
-                                      guideComplete,
-                                      solutionIsPartial ? Math.max(1, solutionScannedFaces) : null,
-                                    )}
-                                  </span>
-                                  <span className="text-[var(--studio-border)]" aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums font-semibold text-[var(--studio-ink)]">
-                                    {guideComplete
-                                      ? t.guide.movesDone(solutionMoves.length)
-                                      : `${activeMoveInfo?.notation} · ${activeMoveInfo?.directionLabel}`}
-                                  </span>
+                            <div className="w-10 h-10 shrink-0 flex items-center justify-center">
+                              {activeMoveNotation && !guideComplete ? (
+                                <MoveDiagram notation={activeMoveNotation} size={40} />
+                              ) : (
+                                <div
+                                  className="w-10 h-10 rounded-lg border border-emerald-500/35 bg-emerald-500/10 flex items-center justify-center text-emerald-500"
+                                  aria-hidden="true"
+                                >
+                                  <Check className="w-5 h-5" />
                                 </div>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="h-6 flex items-center justify-between gap-2">
+                                <span className="text-xs font-mono tabular-nums font-semibold text-blue-600 dark:text-blue-400 truncate">
+                                  {t.studio.stepOf(
+                                    Math.min(stepIndex + (guideComplete ? 0 : 1), solutionMoves.length),
+                                    solutionMoves.length,
+                                    guideComplete,
+                                    solutionIsPartial ? Math.max(1, solutionScannedFaces) : null,
+                                  )}
+                                </span>
                                 <button
                                   type="button"
                                   onClick={() => setGuidePanelOpen((o) => !o)}
                                   aria-expanded={guidePanelOpen}
-                                  className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                  className={`shrink-0 h-6 inline-flex items-center rounded-md border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                                     guidePanelOpen
                                       ? 'border-blue-500/40 bg-blue-500/15 text-blue-600 dark:text-blue-400'
                                       : 'border-[var(--studio-border)] bg-[var(--studio-surface-subtle)] text-[var(--studio-ink-muted)] hover:text-[var(--studio-ink)]'
@@ -2426,7 +2501,12 @@ export default function App() {
                                   {guidePanelOpen ? t.guide.hide : t.guide.showGuide}
                                 </button>
                               </div>
-                              <p className="text-xs sm:text-[13px] font-medium text-[var(--studio-ink)] leading-snug mt-0.5">
+                              <p className="h-5 leading-5 truncate text-xs font-mono tabular-nums font-semibold text-[var(--studio-ink)] mt-0.5">
+                                {guideComplete
+                                  ? t.guide.movesDone(solutionMoves.length)
+                                  : `${activeMoveInfo?.notation} · ${activeMoveInfo?.directionLabel}`}
+                              </p>
+                              <p className="h-[34px] sm:h-[38px] overflow-hidden text-xs sm:text-[13px] font-medium text-[var(--studio-ink)] leading-[17px] sm:leading-[19px] line-clamp-2 mt-0.5">
                                 {guideComplete
                                   ? solutionIsPartial
                                     ? t.guide.estimatedSolvedFooter
@@ -2434,7 +2514,7 @@ export default function App() {
                                   : activeMoveInfo?.instruction}
                               </p>
                               {solutionIsPartial && !guideComplete && (
-                                <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5 leading-snug">
+                                <p className="h-4 leading-4 truncate text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
                                   {t.guide.estimatedFrom(Math.max(1, solutionScannedFaces))}{' '}
                                   <button
                                     type="button"
@@ -2538,14 +2618,26 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* Row 2: Move Sequence Strip (clean touch-scroll on mobile, wrapped on tablet/desktop, zero scrollbar) */}
-                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible">
+                        {/* Row 2: Move Sequence Strip (smoothly slides left/right with active step on mobile, wraps cleanly on sm+) */}
+                        <div
+                          ref={moveStripRef}
+                          onPointerDown={() => {
+                            if (moveStripScrollAnimRef.current !== null) {
+                              cancelAnimationFrame(moveStripScrollAnimRef.current);
+                              moveStripScrollAnimRef.current = null;
+                            }
+                          }}
+                          className="relative flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible"
+                        >
                           {solutionMoves.map((mv, idx) => {
                             const isDone = idx < stepIndex;
                             const isCurrent = idx === stepIndex;
                             return (
                               <button
                                 key={`${mv}-${idx}`}
+                                ref={(el) => {
+                                  moveButtonRefs.current[idx] = el;
+                                }}
                                 type="button"
                                 onClick={() => jumpToStep(idx)}
                                 className={`h-8 min-w-[36px] px-2.5 rounded-lg font-mono text-xs font-semibold transition-colors shrink-0 cursor-pointer ${

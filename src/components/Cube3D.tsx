@@ -66,6 +66,8 @@ interface Cube3DProps {
   onLockStateChange?: (state: { mode: 'idle' | 'locked' | 'turning'; face: FaceKey | null }) => void;
   /** Render as a compact transparent non-orbiting mini control cube (for Solve Guide Prev/Next controls). */
   mini?: boolean;
+  /** Optional top UI height (px) overlapping the stage so cube smoothly centers below top HUD without WebGL resize. */
+  topObscuredPx?: number;
   /** Optional bottom UI height (px) overlapping the stage so cube smoothly centers in visible area without WebGL resize. */
   bottomObscuredPx?: number;
   /** Optional right sidebar width (px) overlapping the stage so cube smoothly centers in visible area without WebGL resize. */
@@ -112,6 +114,8 @@ const FACE_VIEW_DIRS: Record<FaceKey, THREE.Vector3> = {
 
 // Pre-allocated scratch math helpers (zero GC inside animation loop)
 const _vec3A = new THREE.Vector3();
+const _lightRight = new THREE.Vector3();
+const _lightUp = new THREE.Vector3();
 const _quatA = new THREE.Quaternion();
 const _camStartDir = new THREE.Vector3();
 const _camGoalDir = new THREE.Vector3();
@@ -918,7 +922,7 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       autoFocusPreview = true,
       onStickerClick,
       showLetters = false,
-      theme = STUDIO_THEMES.obsidian,
+      theme = STUDIO_THEMES.kinetic,
       colorOverrides,
       stickerIds,
       skin,
@@ -930,6 +934,7 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       onSliceTurnCommit,
       onLockStateChange,
       mini = false,
+      topObscuredPx = 0,
       bottomObscuredPx = 0,
       rightObscuredPx = 0,
       className = '',
@@ -989,6 +994,8 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
     const onLockStateChangeRef = useRef(onLockStateChange);
     onLockStateChangeRef.current = onLockStateChange;
 
+    const topObscuredRef = useRef(topObscuredPx);
+    topObscuredRef.current = topObscuredPx;
     const bottomObscuredRef = useRef(bottomObscuredPx);
     bottomObscuredRef.current = bottomObscuredPx;
     const rightObscuredRef = useRef(rightObscuredPx);
@@ -1001,7 +1008,7 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       replaceSkinTextures: (nextMap: Map<number, THREE.CanvasTexture>) => void;
       getMaxAnisotropy: () => number;
       setPreviewArrow: (move: string | null) => void;
-      setViewInsets: (bottomPx: number, rightPx: number, immediate?: boolean) => void;
+      setViewInsets: (topPx: number, bottomPx: number, rightPx: number, immediate?: boolean) => void;
       animateMove: (notation: string, durationMs?: number) => Promise<void>;
       focusFace: (face: FaceKey, immediate?: boolean) => void;
       focusBack: () => void;
@@ -1016,9 +1023,9 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
 
     useEffect(() => {
       if (!mini) {
-        apiRef.current?.setViewInsets(bottomObscuredPx, rightObscuredPx, false);
+        apiRef.current?.setViewInsets(topObscuredPx, bottomObscuredPx, rightObscuredPx, false);
       }
-    }, [bottomObscuredPx, mini, rightObscuredPx]);
+    }, [bottomObscuredPx, mini, rightObscuredPx, topObscuredPx]);
 
     // Rebuild photo skin textures asynchronously whenever the skin configuration changes
     useEffect(() => {
@@ -1096,27 +1103,27 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
         scene.background = initialTheme.hasKineticBackdrop
           ? null
           : new THREE.Color(initialTheme.sceneBg);
-        scene.fog = new THREE.Fog(initialTheme.fogColor, 20, 48);
       }
 
       let viewW = container.clientWidth || (isMini ? 144 : 640);
       let viewH = container.clientHeight || (isMini ? 144 : 480);
-      const computeInsetPull = (w: number, h: number, bottomPx: number, rightPx: number) => {
+      const computeInsetPull = (w: number, h: number, topPx: number, bottomPx: number, rightPx: number) => {
         if (isMini) return 1.0;
-        const visH = Math.max(h - bottomPx, h * 0.34);
+        const visH = Math.max(h - topPx - bottomPx, h * 0.34);
         const visW = Math.max(w - rightPx, w * 0.52);
         const hRatio = Math.sqrt(h / Math.max(visH, 1));
         const wRatio = Math.sqrt(w / Math.max(visW, 1));
         return THREE.MathUtils.clamp(Math.max(hRatio, wRatio), 1.0, 1.56);
       };
+      let curInsetTop = isMini ? 0 : topObscuredRef.current;
       let curInsetBottom = isMini ? 0 : bottomObscuredRef.current;
       let curInsetRight = isMini ? 0 : rightObscuredRef.current;
       let curViewX = curInsetRight * 0.5;
-      let curViewY = curInsetBottom * 0.5;
-      let curInsetScale = computeInsetPull(viewW, viewH, curInsetBottom, curInsetRight);
+      let curViewY = (curInsetBottom - curInsetTop) * 0.5;
+      let curInsetScale = computeInsetPull(viewW, viewH, curInsetTop, curInsetBottom, curInsetRight);
       let aspectScale = (isMini ? 1.0 : getViewportScale(viewW, viewH)) * curInsetScale;
       let effectiveDefaultRadius = baseCamRadius * aspectScale;
-      const camera = new THREE.PerspectiveCamera(34, viewW / viewH, 0.1, 100);
+      const camera = new THREE.PerspectiveCamera(34, viewW / viewH, 0.1, 160);
       camera.position.copy(DEFAULT_CAM_DIR).multiplyScalar(effectiveDefaultRadius);
       camera.lookAt(0, 0, 0);
 
@@ -1163,14 +1170,58 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       renderer.domElement.addEventListener('webglcontextlost', onLost);
       renderer.domElement.addEventListener('webglcontextrestored', onRestored);
 
-      // Single-source uniform lighting rig (no RoomEnvironment softbox glare, no uneven hemi/rim hotspots)
-      // In Three.js r155+ physical units, sum of intensities == Math.PI yields exact 1.0x linear color fidelity
-      const ambient = new THREE.AmbientLight(0xffffff, Math.PI * 0.78);
+      // Camera-anchored 3-point + hemisphere studio rig supplying clean 3D directional geometry;
+      // colored sticker shaders convert that light into hue-complimentary illumination per face tile
+      const ambient = new THREE.AmbientLight(0xffffff, Math.PI * 0.14);
       scene.add(ambient);
 
-      const keyLight = new THREE.DirectionalLight(0xffffff, Math.PI * 0.22);
-      keyLight.position.copy(camera.position).normalize().multiplyScalar(14);
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x334155, Math.PI * 0.28);
+      scene.add(hemiLight);
+
+      const keyLight = new THREE.DirectionalLight(0xffffff, Math.PI * 0.68);
       scene.add(keyLight);
+
+      const rimLight = new THREE.DirectionalLight(0xffffff, Math.PI * 0.34);
+      scene.add(rimLight);
+
+      const fillLight = new THREE.DirectionalLight(0xffffff, Math.PI * 0.16);
+      scene.add(fillLight);
+
+      const updateStudioLights = () => {
+        _vec3A.copy(camera.position).normalize();
+        _lightRight.crossVectors(_vec3A, UP_AXIS);
+        if (_lightRight.lengthSq() < 1e-5) {
+          _lightRight.set(1, 0, 0);
+        } else {
+          _lightRight.normalize();
+        }
+        _lightUp.crossVectors(_lightRight, _vec3A).normalize();
+
+        keyLight.position
+          .copy(_vec3A)
+          .multiplyScalar(0.54)
+          .addScaledVector(_lightUp, 0.72)
+          .addScaledVector(_lightRight, -0.44)
+          .normalize()
+          .multiplyScalar(16);
+
+        rimLight.position
+          .copy(_lightRight)
+          .multiplyScalar(0.78)
+          .addScaledVector(_lightUp, 0.28)
+          .addScaledVector(_vec3A, -0.56)
+          .normalize()
+          .multiplyScalar(16);
+
+        fillLight.position
+          .copy(_lightRight)
+          .multiplyScalar(-0.72)
+          .addScaledVector(_lightUp, -0.32)
+          .addScaledVector(_vec3A, 0.52)
+          .normalize()
+          .multiplyScalar(16);
+      };
+      updateStudioLights();
 
       // Soft contact shadow grounded beneath the cube
       let shadowTex = createContactShadowTexture(initialTheme.isDark);
@@ -1241,9 +1292,9 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       // Shared cubie & tile geometries + reusable PBR (lit) and pure flat (unlit) materials
       const bodyGeo = new RoundedBoxGeometry(CUBIE_SIZE, CUBIE_SIZE, CUBIE_SIZE, 3, 0.105);
       const bodyMat = new THREE.MeshStandardMaterial({
-        color: 0x161920,
-        roughness: 0.48,
-        metalness: 0.04,
+        color: 0x161922,
+        roughness: 0.32,
+        metalness: 0.12,
       });
       const bodyMatFlat = new THREE.MeshBasicMaterial({
         color: 0x1d222c,
@@ -1274,9 +1325,14 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
             if (cachedSkin) return cachedSkin;
 
             const skinMat = isLit
-              ? new THREE.MeshLambertMaterial({
+              ? new THREE.MeshPhysicalMaterial({
                   color: 0xffffff,
                   map: skinTex,
+                  roughness: 0.34,
+                  metalness: 0.0,
+                  specularColor: new THREE.Color(0xffffff),
+                  specularIntensity: 0.25,
+                  clearcoat: 0,
                   toneMapped: false,
                 })
               : new THREE.MeshBasicMaterial({
@@ -1297,8 +1353,10 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
 
         if (!color || !resolvedHex) {
           const emptyMat = isLit
-            ? new THREE.MeshLambertMaterial({
+            ? new THREE.MeshStandardMaterial({
                 color: 0x3b4252,
+                roughness: 0.42,
+                metalness: 0.06,
                 toneMapped: false,
               })
             : new THREE.MeshBasicMaterial({
@@ -1321,21 +1379,76 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
           }
         }
 
-        // Lit mode uses diffuse-only MeshLambertMaterial (zero specular highlights, zero glare washout)
-        // Flat mode uses unlit MeshBasicMaterial (100% pure exact hex on every face)
-        const mat = isLit
-          ? new THREE.MeshLambertMaterial({
-              color: withLetter ? 0xffffff : new THREE.Color(resolvedHex),
-              map: map ?? null,
-              toneMapped: false,
-            })
-          : new THREE.MeshBasicMaterial({
-              color: withLetter ? 0xffffff : new THREE.Color(resolvedHex),
-              map: map ?? null,
-              toneMapped: false,
-            });
-        stickerMatCache.set(key, mat);
-        return mat;
+        // Lit mode tints specularColor & sheenColor to each tile's own vivid hue (clearcoat: 0)
+        // so specular highlights deepen & glow in the tile's color instead of bleaching white.
+        let litMat: THREE.Material;
+        if (isLit) {
+          const baseCol = new THREE.Color(resolvedHex);
+          const maxCh = Math.max(baseCol.r, baseCol.g, baseCol.b, 0.001);
+          const vividCol = new THREE.Color(
+            baseCol.r / maxCh,
+            baseCol.g / maxCh,
+            baseCol.b / maxCh,
+          );
+          const isWhiteTile = color === 'W';
+          const specCol = isWhiteTile ? new THREE.Color(0xffffff) : vividCol;
+          const sheenCol = isWhiteTile ? new THREE.Color(0xe2e8f0) : vividCol;
+
+          const physMat = new THREE.MeshPhysicalMaterial({
+            color: withLetter ? 0xffffff : baseCol,
+            map: map ?? null,
+            roughness: isWhiteTile ? 0.40 : 0.36,
+            metalness: isWhiteTile ? 0.0 : 0.04,
+            specularColor: specCol,
+            specularIntensity: isWhiteTile ? 0.24 : 0.72,
+            sheen: isWhiteTile ? 0.14 : 0.42,
+            sheenColor: sheenCol,
+            sheenRoughness: 0.38,
+            clearcoat: 0,
+            toneMapped: false,
+          });
+          physMat.customProgramCacheKey = () => 'ayeescube-complementary-tile-v1';
+          physMat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <lights_fragment_end>',
+              `#include <lights_fragment_end>
+              {
+                vec3 _tileBase = diffuseColor.rgb;
+                float _maxC = max(_tileBase.r, max(_tileBase.g, _tileBase.b));
+                float _minC = min(_tileBase.r, min(_tileBase.g, _tileBase.b));
+                float _sat = (_maxC - _minC) / max(_maxC, 0.001);
+                if (_sat > 0.22) {
+                  vec3 _pureHue = _tileBase / max(_maxC, 0.001);
+                  float _baseLuma = max(dot(_tileBase, vec3(0.2126, 0.7152, 0.0722)), 0.035);
+                  float _directScalar = dot(reflectedLight.directDiffuse, vec3(0.2126, 0.7152, 0.0722)) / _baseLuma;
+                  float _indirectScalar = dot(reflectedLight.indirectDiffuse, vec3(0.2126, 0.7152, 0.0722)) / _baseLuma;
+                  float _specScalar = dot(reflectedLight.directSpecular, vec3(0.2126, 0.7152, 0.0722));
+                  float _lightAmt = clamp(_directScalar + _indirectScalar, 0.28, 1.10);
+
+                  vec3 _deepShade = _tileBase * 0.54;
+                  vec3 _vividLit = _pureHue * min(1.02, _maxC * mix(0.92, 1.18, smoothstep(0.50, 1.05, _lightAmt)));
+                  vec3 _shadedColor = mix(_deepShade, _vividLit, smoothstep(0.28, 0.96, _lightAmt));
+                  reflectedLight.directDiffuse = _shadedColor * 0.72;
+                  reflectedLight.indirectDiffuse = _shadedColor * 0.28;
+
+                  // Pure hue-matched spotlight & edge bevel gleam (zero white bleed)
+                  reflectedLight.directSpecular = _pureHue * clamp(_specScalar * 1.55, 0.0, 0.34);
+                  float _fresnel = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.4);
+                  reflectedLight.indirectSpecular += _pureHue * (_fresnel * min(0.22, _maxC * 0.32));
+                }
+              }`,
+            );
+          };
+          litMat = physMat;
+        } else {
+          litMat = new THREE.MeshBasicMaterial({
+            color: withLetter ? 0xffffff : new THREE.Color(resolvedHex),
+            map: map ?? null,
+            toneMapped: false,
+          });
+        }
+        stickerMatCache.set(key, litMat);
+        return litMat;
       };
 
       // Build all 26 visible cubies
@@ -1611,10 +1724,10 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
 
           controls.update();
 
-          // Keep the single directional light anchored cleanly to the camera so all 6 faces
-          // receive identical balanced illumination from whichever side you inspect
+          // Keep the 3-point studio lighting anchored to the camera basis so every side stays
+          // sculpted with crisp directional depth and rim highlights from whichever angle you orbit
           if (lighting3DRef.current) {
-            keyLight.position.copy(camera.position).normalize().multiplyScalar(14);
+            updateStudioLights();
           }
 
           if (touchCompass) {
@@ -2433,7 +2546,7 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
             const prevDefault = effectiveDefaultRadius;
             viewW = w;
             viewH = h;
-            curInsetScale = computeInsetPull(w, h, curInsetBottom, curInsetRight);
+            curInsetScale = computeInsetPull(w, h, curInsetTop, curInsetBottom, curInsetRight);
             aspectScale = (isMini ? 1.0 : getViewportScale(w, h)) * curInsetScale;
             effectiveDefaultRadius = baseCamRadius * aspectScale;
             controls.minDistance = (isMini ? baseCamRadius * 0.8 : BASE_MIN_DISTANCE) * aspectScale;
@@ -2457,13 +2570,14 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       });
       ro.observe(container);
 
-      const setViewInsets = (bottomPx: number, rightPx: number, immediate = false) => {
+      const setViewInsets = (topPx: number, bottomPx: number, rightPx: number, immediate = false) => {
         if (isMini) return;
+        curInsetTop = topPx;
         curInsetBottom = bottomPx;
         curInsetRight = rightPx;
         const nextX = rightPx * 0.5;
-        const nextY = bottomPx * 0.5;
-        const nextScale = computeInsetPull(viewW, viewH, bottomPx, rightPx);
+        const nextY = (bottomPx - topPx) * 0.5;
+        const nextScale = computeInsetPull(viewW, viewH, topPx, bottomPx, rightPx);
         if (immediate) {
           const prevScale = curInsetScale;
           curViewX = nextX;
@@ -2515,7 +2629,7 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
         scene.background = nextTheme.hasKineticBackdrop
           ? null
           : new THREE.Color(nextTheme.sceneBg);
-        scene.fog = new THREE.Fog(nextTheme.fogColor, 20, 48);
+        scene.fog = null;
         const oldShadow = shadowTex;
         shadowTex = createContactShadowTexture(nextTheme.isDark);
         shadowPlaneMat.map = shadowTex;
@@ -2526,9 +2640,12 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
 
       const applyLighting = (enabled: boolean) => {
         ambient.visible = enabled;
+        hemiLight.visible = enabled;
         keyLight.visible = enabled;
+        rimLight.visible = enabled;
+        fillLight.visible = enabled;
         if (enabled) {
-          keyLight.position.copy(camera.position).normalize().multiplyScalar(14);
+          updateStudioLights();
         }
 
         const targetBodyMat = enabled ? bodyMat : bodyMatFlat;
