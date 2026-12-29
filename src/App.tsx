@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   BookOpen,
@@ -25,17 +25,33 @@ import {
   VolumeX,
 } from 'lucide-react';
 import ayeescubeLogo from './assets/ayeescube-logo.png';
-import { CameraScanner } from './components/CameraScanner';
-import { Cube3D, type Cube3DHandle } from './components/Cube3D';
-import { CubeNet2D } from './components/CubeNet2D';
+import type { Cube3DHandle } from './components/Cube3D';
 import { LanguageSwitcher } from './components/FlagIcons';
-import { MoveDiagram } from './components/MoveDiagram';
-import { AndroidUpdateBanner } from './components/AndroidUpdateBanner';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { SkinPanel } from './components/SkinPanel';
 import { SplashScreen } from './components/SplashScreen';
-import { TriviaPage } from './components/TriviaPage';
+
+const Cube3D = lazy(() =>
+  import('./components/Cube3D').then((m) => ({ default: m.Cube3D })),
+);
+const MoveDiagram = lazy(() =>
+  import('./components/MoveDiagram').then((m) => ({ default: m.MoveDiagram })),
+);
+const AndroidUpdateBanner = lazy(() =>
+  import('./components/AndroidUpdateBanner').then((m) => ({ default: m.AndroidUpdateBanner })),
+);
+const CameraScanner = lazy(() =>
+  import('./components/CameraScanner').then((m) => ({ default: m.CameraScanner })),
+);
+const CubeNet2D = lazy(() =>
+  import('./components/CubeNet2D').then((m) => ({ default: m.CubeNet2D })),
+);
+const SkinPanel = lazy(() =>
+  import('./components/SkinPanel').then((m) => ({ default: m.SkinPanel })),
+);
+const TriviaPage = lazy(() =>
+  import('./components/TriviaPage').then((m) => ({ default: m.TriviaPage })),
+);
 import {
   useSmoothNumberRef,
   useSmoothPresence,
@@ -43,13 +59,8 @@ import {
 } from './hooks/useSmoothTransition';
 import { useI18n } from './i18n/LanguageContext';
 import { playCaptureSound, playDetentTick, playSolvedChord, playTurnSound } from './cube/audio';
-import { buildSpeedSolvePlan } from './cube/speedSolveProfile';
-import {
-  type CalibratedPalette,
-  normalizeScannedColorToHex,
-  rebalanceAllScannedFaces,
-} from './cube/colorDetection';
-import { findSmartCubeFix, rotateFaceInCube } from './cube/cubeAutoFix';
+import type { CalibratedPalette } from './cube/colorDetection';
+import type { SmartCubeFix } from './cube/cubeAutoFix';
 import {
   applyMove,
   applyMoves,
@@ -64,19 +75,7 @@ import {
   isCubeSolved,
   validateCubeState,
 } from './cube/cubeMath';
-import {
-  completePartialCube,
-  countCompleteFaces,
-  isPartialReadyToSolve,
-} from './cube/partialCompletion';
-import { findShortestPartialSolution } from './cube/shortSolver';
-import {
-  type CubeSkinState,
-  hasAnySkin,
-  loadSavedSkins,
-  saveSkins,
-} from './cube/skinTexture';
-import { solverClient } from './cube/solverClient';
+import type { CubeSkinState } from './cube/skinTexture';
 import {
   type AppView,
   COLOR_ORDER,
@@ -88,6 +87,7 @@ import {
   type FaceKey,
   FACE_ORDER,
   type LightingMode,
+  type RGB,
   type ScannedFaceSample,
 } from './cube/types';
 import {
@@ -99,9 +99,115 @@ import {
 } from './theme/studioTheme';
 
 const STORAGE_KEY = 'ayeescube_cube_state_v2';
-const RAW_APP_VERSION = String(import.meta.env.VITE_APP_VERSION ?? '').trim().replace(/^v/i, '');
+const RAW_APP_VERSION = String(
+  import.meta.env.VITE_APP_VERSION ??
+    (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''),
+)
+  .trim()
+  .replace(/^v/i, '');
 const APP_BUILD_SHA = String(import.meta.env.VITE_APP_BUILD_SHA ?? '').trim().slice(0, 7);
-const APP_VERSION_LABEL = RAW_APP_VERSION ? `v${RAW_APP_VERSION}` : 'v1.0.0';
+const APP_VERSION_LABEL = RAW_APP_VERSION ? `v${RAW_APP_VERSION}` : 'v1.0.7';
+
+const SKIN_STORAGE_KEY = 'ayeescube_cube_skins_v1';
+
+function hasAnySkinLocal(skin: CubeSkinState): boolean {
+  return Boolean(
+    skin.frontGroup ||
+      skin.backGroup ||
+      (skin.faces && Object.values(skin.faces).some(Boolean)),
+  );
+}
+
+function loadSavedSkinsLocal(): CubeSkinState {
+  try {
+    const raw = localStorage.getItem(SKIN_STORAGE_KEY);
+    if (!raw) return { frameStyle: 'rim', faceMode: 'fill' };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { frameStyle: 'rim', faceMode: 'fill' };
+    return {
+      frontGroup: typeof parsed.frontGroup === 'string' ? parsed.frontGroup : undefined,
+      backGroup: typeof parsed.backGroup === 'string' ? parsed.backGroup : undefined,
+      faces: parsed.faces && typeof parsed.faces === 'object' ? parsed.faces : undefined,
+      frameStyle: parsed.frameStyle === 'photo' ? 'photo' : 'rim',
+      faceMode: parsed.faceMode === 'tile' ? 'tile' : 'fill',
+    };
+  } catch {
+    return { frameStyle: 'rim', faceMode: 'fill' };
+  }
+}
+
+function saveSkinsLocal(skin: CubeSkinState): void {
+  try {
+    localStorage.setItem(SKIN_STORAGE_KEY, JSON.stringify(skin));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function countCompleteFacesFast(facelets: CubeFacelets): number {
+  let total = 0;
+  for (const face of FACE_ORDER) {
+    const o = FACE_OFFSET[face];
+    let full = true;
+    for (let i = 0; i < 9; i++) {
+      if (!facelets[o + i]) {
+        full = false;
+        break;
+      }
+    }
+    if (full) total++;
+  }
+  return total;
+}
+
+function isPartialReadyFast(facelets: CubeFacelets): boolean {
+  let filled = 0;
+  const counts: Record<CubeColor, number> = { W: 0, Y: 0, G: 0, B: 0, R: 0, O: 0 };
+  for (let i = 0; i < 54; i++) {
+    const c = facelets[i];
+    if (c) {
+      filled++;
+      counts[c]++;
+      if (counts[c] > 9) return false;
+    }
+  }
+  if (filled === 54) return validateCubeState(facelets).valid;
+  if (filled < 9 && countCompleteFacesFast(facelets) < 1) return false;
+  const seenCenters = new Set<CubeColor>();
+  for (const f of FACE_ORDER) {
+    const c = facelets[FACE_OFFSET[f] + 4];
+    if (c) {
+      if (seenCenters.has(c)) return false;
+      seenCenters.add(c);
+    }
+  }
+  return true;
+}
+
+function calibratedRgbToHex(rgb: RGB, color: CubeColor): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, v));
+  let r = clamp(rgb.r);
+  let g = clamp(rgb.g);
+  let b = clamp(rgb.b);
+  if (color === 'W') {
+    const lum = Math.max(210, Math.min(246, (r + g + b) / 3));
+    r = lum;
+    g = lum;
+    b = lum;
+  } else {
+    const v = Math.max(r, g, b) / 255;
+    const targetV = color === 'Y' ? 0.92 : color === 'O' ? 0.94 : 0.84;
+    if (v > 0.08 && v < targetV * 0.85) {
+      const maxCh = Math.max(r, g, b, 1);
+      const boost = Math.min(1.85, targetV / v, 255 / maxCh);
+      r = clamp(r * boost);
+      g = clamp(g * boost);
+      b = clamp(b * boost);
+    }
+  }
+  const toHex = (n: number) => Math.round(n).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
 
 function loadSavedCube(): CubeFacelets {
   const defaultScramble = applyMoves(createSolvedCube(), ['R', 'U', "R'", 'F', 'R2', "D'", 'L', 'B', 'U2', "F'"]);
@@ -114,7 +220,7 @@ function loadSavedCube(): CubeFacelets {
         v === 'W' || v === 'Y' || v === 'G' || v === 'B' || v === 'R' || v === 'O' ? v : null,
       );
       const check = validateCubeState(normalized);
-      if (check.valid || isPartialReadyToSolve(normalized) || normalized.every((v, i) => i % 9 === 4 || v === null)) {
+      if (check.valid || isPartialReadyFast(normalized) || normalized.every((v, i) => i % 9 === 4 || v === null)) {
         return normalized;
       }
     }
@@ -159,19 +265,34 @@ function loadSavedStickerIds(): number[] {
 
 export default function App() {
   const { lang, t } = useI18n();
+  const isNativeAndroid =
+    Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
   const [checkingInitialUpdate, setCheckingInitialUpdate] = useState<boolean>(() => {
-    const isAndroid =
-      Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-    return isAndroid && isOnline;
+    return isNativeAndroid && isOnline;
   });
   const [updateBlockingSplash, setUpdateBlockingSplash] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+  const [stage3DReady, setStage3DReady] = useState(false);
+  useEffect(() => {
+    if (!showSplash) {
+      setStage3DReady(true);
+      return;
+    }
+    const id = window.setTimeout(() => setStage3DReady(true), 1200);
+    return () => window.clearTimeout(id);
+  }, [showSplash]);
   const [view, setView] = useState<AppView>('studio');
   const stageView = view;
+  const [visitedViews, setVisitedViews] = useState<Partial<Record<AppView, boolean>>>({
+    studio: true,
+  });
+  useEffect(() => {
+    setVisitedViews((prev) => (prev[stageView] ? prev : { ...prev, [stageView]: true }));
+  }, [stageView]);
   const [facelets, setFacelets] = useState<CubeFacelets>(() => loadSavedCube());
   const [stickerIds, setStickerIds] = useState<number[]>(() => loadSavedStickerIds());
-  const [cubeSkin, setCubeSkin] = useState<CubeSkinState>(() => loadSavedSkins());
+  const [cubeSkin, setCubeSkin] = useState<CubeSkinState>(() => loadSavedSkinsLocal());
   const [skinPanelOpen, setSkinPanelOpen] = useState(false);
   const [scannedSamples, setScannedSamples] = useState<Partial<Record<FaceKey, ScannedFaceSample>>>({});
   const [manualOverrides, setManualOverrides] = useState<Set<number>>(() => new Set());
@@ -239,7 +360,7 @@ export default function App() {
     for (const c of COLOR_ORDER) {
       const rgb = calibratedPalette[c];
       if (rgb) {
-        out[c] = normalizeScannedColorToHex(rgb, c);
+        out[c] = calibratedRgbToHex(rgb, c);
       }
     }
     return out;
@@ -307,12 +428,26 @@ export default function App() {
   }, []);
 
   const validation = useMemo(() => validateCubeState(facelets, lang), [facelets, lang]);
-  const canSolvePartial = useMemo(() => isPartialReadyToSolve(facelets), [facelets]);
-  const scannedFacesCount = useMemo(() => countCompleteFaces(facelets), [facelets]);
-  const smartFix = useMemo(
-    () => (validation.valid ? null : findSmartCubeFix(facelets, manualOverrides, lang)),
-    [facelets, lang, manualOverrides, validation.valid],
-  );
+  const canSolvePartial = useMemo(() => isPartialReadyFast(facelets), [facelets]);
+  const scannedFacesCount = useMemo(() => countCompleteFacesFast(facelets), [facelets]);
+  const [smartFix, setSmartFix] = useState<SmartCubeFix | null>(null);
+  useEffect(() => {
+    if (validation.valid) {
+      setSmartFix(null);
+      return;
+    }
+    let cancelled = false;
+    void import('./cube/cubeAutoFix')
+      .then(({ findSmartCubeFix }) => {
+        if (!cancelled) {
+          setSmartFix(findSmartCubeFix(facelets, manualOverrides, lang));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [facelets, lang, manualOverrides, validation.valid]);
 
   // Persist cube state quietly in localStorage
   useEffect(() => {
@@ -332,7 +467,7 @@ export default function App() {
   }, [stickerIds]);
 
   useEffect(() => {
-    saveSkins(cubeSkin);
+    saveSkinsLocal(cubeSkin);
   }, [cubeSkin]);
 
   useEffect(() => {
@@ -381,13 +516,15 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [themeMenuOpen]);
 
-  // Quietly pre-initialize Kociemba tables off the main thread after mount
+  // Quietly pre-initialize Kociemba tables off the main thread well after initial boot settles
   useEffect(() => {
     const id = window.setTimeout(() => {
-      solverClient.warmUp().catch(() => {
-        // Fallback will handle lazily if needed
-      });
-    }, 500);
+      void import('./cube/solverClient')
+        .then(({ solverClient }) => solverClient.warmUp())
+        .catch(() => {
+          // Fallback will handle lazily if needed
+        });
+    }, 6500);
     return () => window.clearTimeout(id);
   }, []);
 
@@ -654,9 +791,10 @@ export default function App() {
   );
 
   // Explicit user-triggered rebalance across all 6 scanned faces (preserves manual overrides!)
-  const handleAutoBalance = useCallback(() => {
+  const handleAutoBalance = useCallback(async () => {
     const allSix = FACE_ORDER.every((f) => Boolean(scannedSamples[f]));
     if (!allSix) return;
+    const { rebalanceAllScannedFaces } = await import('./cube/colorDetection');
     const rebalanced = rebalanceAllScannedFaces(
       scannedSamples,
       faceletsRef.current,
@@ -689,8 +827,9 @@ export default function App() {
   );
 
   const handleRotateFace = useCallback(
-    (face: FaceKey) => {
+    async (face: FaceKey) => {
       clearSolution();
+      const { rotateFaceInCube } = await import('./cube/cubeAutoFix');
       setFacelets((curr) => rotateFaceInCube(curr, face, 1));
       playTurnSound(soundEnabled);
     },
@@ -755,14 +894,18 @@ export default function App() {
     let scannedFacesAtSolve = 6;
 
     if (!check.valid) {
-      if (check.errorCode === 'incomplete' && isPartialReadyToSolve(snapshot)) {
+      if (check.errorCode === 'incomplete' && isPartialReadyFast(snapshot)) {
         // First search for the shortest 1..4 move solution from Solved matching every known sticker!
+        const [{ findShortestPartialSolution }, { completePartialCube }] = await Promise.all([
+          import('./cube/shortSolver'),
+          import('./cube/partialCompletion'),
+        ]);
         const shortPartial = findShortestPartialSolution(snapshot, 4);
         if (shortPartial) {
           targetState = shortPartial.completedState;
           precomputedMoves = shortPartial.moves;
           isPartial = true;
-          scannedFacesAtSolve = countCompleteFaces(snapshot);
+          scannedFacesAtSolve = countCompleteFacesFast(snapshot);
         } else {
           const completed = completePartialCube(snapshot, lang);
           if (!completed.ok || !completed.completed) {
@@ -785,6 +928,7 @@ export default function App() {
 
     setSolving(true);
     try {
+      const { solverClient } = await import('./cube/solverClient');
       const moves = precomputedMoves ?? (await solverClient.solve(targetState));
       if (moves.length === 0) {
         setSolveError(isPartial ? t.solver.partialFaceSolved : t.solver.alreadySolved);
@@ -855,6 +999,10 @@ export default function App() {
       }
 
       // First try the shortest 0..4 move sequence from a Solved cube matching this exact face!
+      const [{ findShortestPartialSolution }, { completePartialCube }] = await Promise.all([
+        import('./cube/shortSolver'),
+        import('./cube/partialCompletion'),
+      ]);
       const shortPartial = findShortestPartialSolution(source, 4);
       let targetState: CubeFacelets;
       let precomputedMoves: string[] | null = null;
@@ -873,6 +1021,7 @@ export default function App() {
 
       setSolving(true);
       try {
+        const { solverClient } = await import('./cube/solverClient');
         const moves = precomputedMoves ?? (await solverClient.solve(targetState));
         if (moves.length === 0) {
           setSolveError(t.solver.singleFaceAlreadySolved);
@@ -1197,6 +1346,12 @@ export default function App() {
       startSpeedTimer();
 
       const startIds = solutionStartStickerIds ?? createSolvedStickerIds();
+      const { buildSpeedSolvePlan } = await import('./cube/speedSolveProfile');
+      if (cancelled || playAbortRef.current || !isMountedRef.current) {
+        isAnimatingRef.current = false;
+        setIsAnimating(false);
+        return;
+      }
       const speedPlan = buildSpeedSolvePlan(solutionMoves);
       try {
         while (
@@ -1297,6 +1452,24 @@ export default function App() {
 
     return () => window.clearTimeout(timer);
   }, [isAnimating, isPlaying, pauseSpeedTimer, playSpeed, solutionMoves.length, stepForward, stepIndex, view]);
+
+  // After finishing the final move at that face's view, wait 3 seconds then smoothly recenter angle & zoom
+  useEffect(() => {
+    if (
+      view !== 'guide' ||
+      solutionMoves.length === 0 ||
+      stepIndex !== solutionMoves.length ||
+      isAnimating
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (isMountedRef.current) {
+        cubeRef.current?.resetCamera();
+      }
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [isAnimating, solutionMoves.length, stepIndex, view]);
 
   // Global keyboard shortcuts (non-intrusive)
   useEffect(() => {
@@ -1834,33 +2007,37 @@ export default function App() {
             </>
           )}
           {/* Full-Viewport 3D Cube Stage (never resized by drawers — optical centering animates inside WebGL) */}
-          <Cube3D
-            ref={cubeRef}
-            facelets={activeCubeState}
-            stickerIds={activeStickerIds}
-            skin={cubeSkin}
-            previewMove={view === 'guide' && isPlaying && playSpeed === 3 ? null : activeMoveNotation}
-            initialFace={view === 'guide' && !guideStarted ? solutionFocusFace : null}
-            autoFocusPreview={view === 'guide' && !(isPlaying && playSpeed === 3) && (guideStarted || !solutionFocusFace)}
-            showLetters={showLetters}
-            theme={activeTheme}
-            lighting3D={lighting3D}
-            soundEnabled={soundEnabled}
-            topObscuredPx={topObscuredPx}
-            bottomObscuredPx={bottomObscuredPx}
-            rightObscuredPx={rightObscuredPx}
-            allowSliceDrag={!isAnimating && is3DView}
-            onSliceDragStart={handleSliceDragStart}
-            onSliceDetent={handleSliceDetent}
-            onSliceTurnDecision={handleSliceTurnDecision}
-            onSliceTurnCommit={handleSliceTurnCommit}
-            onLockStateChange={setCubeLockState}
-            colorOverrides={
-              useScannedColors && Object.keys(remappedColorHex).length > 0
-                ? remappedColorHex
-                : undefined
-            }
-          />
+          {stage3DReady && (
+            <Suspense fallback={null}>
+              <Cube3D
+                ref={cubeRef}
+                facelets={activeCubeState}
+                stickerIds={activeStickerIds}
+                skin={cubeSkin}
+                previewMove={view === 'guide' && isPlaying && playSpeed === 3 ? null : activeMoveNotation}
+                initialFace={view === 'guide' && !guideStarted ? solutionFocusFace : null}
+                autoFocusPreview={view === 'guide' && !(isPlaying && playSpeed === 3) && (guideStarted || !solutionFocusFace)}
+                showLetters={showLetters}
+                theme={activeTheme}
+                lighting3D={lighting3D}
+                soundEnabled={soundEnabled}
+                topObscuredPx={topObscuredPx}
+                bottomObscuredPx={bottomObscuredPx}
+                rightObscuredPx={rightObscuredPx}
+                allowSliceDrag={!isAnimating && is3DView}
+                onSliceDragStart={handleSliceDragStart}
+                onSliceDetent={handleSliceDetent}
+                onSliceTurnDecision={handleSliceTurnDecision}
+                onSliceTurnCommit={handleSliceTurnCommit}
+                onLockStateChange={setCubeLockState}
+                colorOverrides={
+                  useScannedColors && Object.keys(remappedColorHex).length > 0
+                    ? remappedColorHex
+                    : undefined
+                }
+              />
+            </Suspense>
+          )}
 
           {/* Desktop (>=1024px) Wide-Stage Flanking Mini-Cubes — Centered Symmetrically Beside the Main Cube */}
           {isLgDesktop && miniCubesReveal.mounted && (
@@ -1892,24 +2069,26 @@ export default function App() {
                   }`}
                 >
                   <div className="w-24 h-24 xl:w-32 xl:h-32 pointer-events-none">
-                    <Cube3D
-                      ref={prevMiniCubeRef}
-                      mini
-                      facelets={activeCubeState}
-                      stickerIds={activeStickerIds}
-                      skin={cubeSkin}
-                      previewMove={prevMoveNotation}
-                      autoFocusPreview
-                      showLetters={showLetters}
-                      theme={activeTheme}
-                      lighting3D={lighting3D}
-                      allowSliceDrag={false}
-                      colorOverrides={
-                        useScannedColors && Object.keys(remappedColorHex).length > 0
-                          ? remappedColorHex
-                          : undefined
-                      }
-                    />
+                    <Suspense fallback={null}>
+                      <Cube3D
+                        ref={prevMiniCubeRef}
+                        mini
+                        facelets={activeCubeState}
+                        stickerIds={activeStickerIds}
+                        skin={cubeSkin}
+                        previewMove={prevMoveNotation}
+                        autoFocusPreview
+                        showLetters={showLetters}
+                        theme={activeTheme}
+                        lighting3D={lighting3D}
+                        allowSliceDrag={false}
+                        colorOverrides={
+                          useScannedColors && Object.keys(remappedColorHex).length > 0
+                            ? remappedColorHex
+                            : undefined
+                        }
+                      />
+                    </Suspense>
                   </div>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold tracking-wide text-[var(--studio-ink)] whitespace-nowrap">
                     <ChevronLeft className="w-3.5 h-3.5 text-[var(--studio-ink-muted)] shrink-0" />
@@ -1940,24 +2119,26 @@ export default function App() {
                   }`}
                 >
                   <div className="w-24 h-24 xl:w-32 xl:h-32 pointer-events-none">
-                    <Cube3D
-                      ref={nextMiniCubeRef}
-                      mini
-                      facelets={activeCubeState}
-                      stickerIds={activeStickerIds}
-                      skin={cubeSkin}
-                      previewMove={activeMoveNotation}
-                      autoFocusPreview
-                      showLetters={showLetters}
-                      theme={activeTheme}
-                      lighting3D={lighting3D}
-                      allowSliceDrag={false}
-                      colorOverrides={
-                        useScannedColors && Object.keys(remappedColorHex).length > 0
-                          ? remappedColorHex
-                          : undefined
-                      }
-                    />
+                    <Suspense fallback={null}>
+                      <Cube3D
+                        ref={nextMiniCubeRef}
+                        mini
+                        facelets={activeCubeState}
+                        stickerIds={activeStickerIds}
+                        skin={cubeSkin}
+                        previewMove={activeMoveNotation}
+                        autoFocusPreview
+                        showLetters={showLetters}
+                        theme={activeTheme}
+                        lighting3D={lighting3D}
+                        allowSliceDrag={false}
+                        colorOverrides={
+                          useScannedColors && Object.keys(remappedColorHex).length > 0
+                            ? remappedColorHex
+                            : undefined
+                        }
+                      />
+                    </Suspense>
                   </div>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold tracking-wide text-[var(--studio-ink)] whitespace-nowrap">
                     <span>{t.guide.nextCubeLabel}</span>
@@ -2078,7 +2259,9 @@ export default function App() {
                   {!guideComplete && activeMoveInfo && activeMoveNotation ? (
                     <>
                       <div className="flex items-center gap-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface-subtle)] p-2.5">
-                        <MoveDiagram notation={activeMoveNotation} size={46} />
+                        <Suspense fallback={null}>
+                          <MoveDiagram notation={activeMoveNotation} size={46} />
+                        </Suspense>
                         <div className="min-w-0">
                           <p className="font-mono text-base font-bold text-[var(--studio-ink)] leading-tight">
                             {activeMoveInfo.notation}
@@ -2175,16 +2358,18 @@ export default function App() {
                   aria-hidden={!skinDrawerTarget}
                   className="max-w-[1040px] mx-auto px-3 pb-2 will-change-[transform,opacity]"
                 >
-                  <SkinPanel
-                    skin={cubeSkin}
-                    onChangeSkin={setCubeSkin}
-                    onClose={() => setSkinPanelOpen(false)}
-                    onFocusFront={() => cubeRef.current?.resetCamera()}
-                    onFocusBack={() => cubeRef.current?.focusBack()}
-                    onFocusFace={(face) => cubeRef.current?.focusFace(face)}
-                    isSolved={validation.isSolved}
-                    onResetSolved={handleResetSolved}
-                  />
+                  <Suspense fallback={null}>
+                    <SkinPanel
+                      skin={cubeSkin}
+                      onChangeSkin={setCubeSkin}
+                      onClose={() => setSkinPanelOpen(false)}
+                      onFocusFront={() => cubeRef.current?.resetCamera()}
+                      onFocusBack={() => cubeRef.current?.focusBack()}
+                      onFocusFace={(face) => cubeRef.current?.focusFace(face)}
+                      isSolved={validation.isSolved}
+                      onResetSolved={handleResetSolved}
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -2274,24 +2459,26 @@ export default function App() {
                     }`}
                   >
                     <div className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 pointer-events-none">
-                      <Cube3D
-                        ref={prevMiniCubeRef}
-                        mini
-                        facelets={activeCubeState}
-                        stickerIds={activeStickerIds}
-                        skin={cubeSkin}
-                        previewMove={prevMoveNotation}
-                        autoFocusPreview
-                        showLetters={showLetters}
-                        theme={activeTheme}
-                        lighting3D={lighting3D}
-                        allowSliceDrag={false}
-                        colorOverrides={
-                          useScannedColors && Object.keys(remappedColorHex).length > 0
-                            ? remappedColorHex
-                            : undefined
-                        }
-                      />
+                      <Suspense fallback={null}>
+                        <Cube3D
+                          ref={prevMiniCubeRef}
+                          mini
+                          facelets={activeCubeState}
+                          stickerIds={activeStickerIds}
+                          skin={cubeSkin}
+                          previewMove={prevMoveNotation}
+                          autoFocusPreview
+                          showLetters={showLetters}
+                          theme={activeTheme}
+                          lighting3D={lighting3D}
+                          allowSliceDrag={false}
+                          colorOverrides={
+                            useScannedColors && Object.keys(remappedColorHex).length > 0
+                              ? remappedColorHex
+                              : undefined
+                          }
+                        />
+                      </Suspense>
                     </div>
                     <span className="inline-flex items-center gap-0.5 text-[11px] sm:text-xs font-semibold text-[var(--studio-ink)] whitespace-nowrap min-w-0">
                       <ChevronLeft className="w-3.5 h-3.5 text-[var(--studio-ink-muted)] shrink-0" />
@@ -2328,24 +2515,26 @@ export default function App() {
                       <ChevronRight className="w-3.5 h-3.5 text-[var(--studio-ink-muted)] shrink-0" />
                     </span>
                     <div className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 pointer-events-none">
-                      <Cube3D
-                        ref={nextMiniCubeRef}
-                        mini
-                        facelets={activeCubeState}
-                        stickerIds={activeStickerIds}
-                        skin={cubeSkin}
-                        previewMove={activeMoveNotation}
-                        autoFocusPreview
-                        showLetters={showLetters}
-                        theme={activeTheme}
-                        lighting3D={lighting3D}
-                        allowSliceDrag={false}
-                        colorOverrides={
-                          useScannedColors && Object.keys(remappedColorHex).length > 0
-                            ? remappedColorHex
-                            : undefined
-                        }
-                      />
+                      <Suspense fallback={null}>
+                        <Cube3D
+                          ref={nextMiniCubeRef}
+                          mini
+                          facelets={activeCubeState}
+                          stickerIds={activeStickerIds}
+                          skin={cubeSkin}
+                          previewMove={activeMoveNotation}
+                          autoFocusPreview
+                          showLetters={showLetters}
+                          theme={activeTheme}
+                          lighting3D={lighting3D}
+                          allowSliceDrag={false}
+                          colorOverrides={
+                            useScannedColors && Object.keys(remappedColorHex).length > 0
+                              ? remappedColorHex
+                              : undefined
+                          }
+                        />
+                      </Suspense>
                     </div>
                   </button>
                 </div>
@@ -2561,7 +2750,7 @@ export default function App() {
                               onClick={() => setSkinPanelOpen((o) => !o)}
                               aria-pressed={skinPanelOpen}
                               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 sm:py-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                                skinPanelOpen || hasAnySkin(cubeSkin)
+                                skinPanelOpen || hasAnySkinLocal(cubeSkin)
                                   ? 'border-blue-500/40 bg-blue-500/15 text-blue-600 dark:text-blue-400'
                                   : 'border-[var(--studio-border)] bg-[var(--studio-surface)] text-[var(--studio-ink-muted)] hover:text-[var(--studio-ink)]'
                               }`}
@@ -2608,7 +2797,9 @@ export default function App() {
                           <div className="flex items-start gap-2.5 min-w-0 flex-1">
                             <div className="w-10 h-10 shrink-0 flex items-center justify-center">
                               {activeMoveNotation && !guideComplete ? (
-                                <MoveDiagram notation={activeMoveNotation} size={40} />
+                                <Suspense fallback={null}>
+                                  <MoveDiagram notation={activeMoveNotation} size={40} />
+                                </Suspense>
                               ) : (
                                 <div
                                   className="w-10 h-10 rounded-lg border border-emerald-500/35 bg-emerald-500/10 flex items-center justify-center text-emerald-500"
@@ -2831,36 +3022,40 @@ export default function App() {
           aria-hidden={stageView !== 'scanner'}
           className="absolute inset-0 bg-[var(--studio-canvas)] will-change-[transform,opacity]"
         >
-          <CameraScanner
-            active={stageView === 'scanner'}
-            facelets={facelets}
-            scannedSamples={scannedSamples}
-            validation={validation}
-            onCaptureFace={handleCaptureFace}
-            onAutoBalance={handleAutoBalance}
-            onResetScan={handleResetScan}
-            onStickerClick={handleStickerClick}
-            onRotateFace={handleRotateFace}
-            smartFix={smartFix}
-            onApplySmartFix={handleApplySmartFix}
-            selectedBrush={selectedBrush}
-            onSelectBrush={setSelectedBrush}
-            onSolve={handleSolve}
-            onSolveSingleFace={handleSolveSingleFace}
-            onLoadSample={handleLoadSample}
-            solving={solving}
-            solveError={solveError}
-            showLetters={showLetters}
-            manualOverrideCount={manualOverrides.size}
-            colorProfile={colorProfile}
-            onChangeColorProfile={setColorProfile}
-            lightingMode={lightingMode}
-            onChangeLightingMode={setLightingMode}
-            canSolvePartial={canSolvePartial}
-            calibratedPalette={calibratedPalette}
-            onUpdateCalibration={setCalibratedPalette}
-            onResetCalibration={() => setCalibratedPalette({})}
-          />
+          {(visitedViews.scanner || stageView === 'scanner') && (
+            <Suspense fallback={null}>
+              <CameraScanner
+                active={stageView === 'scanner'}
+                facelets={facelets}
+                scannedSamples={scannedSamples}
+                validation={validation}
+                onCaptureFace={handleCaptureFace}
+                onAutoBalance={handleAutoBalance}
+                onResetScan={handleResetScan}
+                onStickerClick={handleStickerClick}
+                onRotateFace={handleRotateFace}
+                smartFix={smartFix}
+                onApplySmartFix={handleApplySmartFix}
+                selectedBrush={selectedBrush}
+                onSelectBrush={setSelectedBrush}
+                onSolve={handleSolve}
+                onSolveSingleFace={handleSolveSingleFace}
+                onLoadSample={handleLoadSample}
+                solving={solving}
+                solveError={solveError}
+                showLetters={showLetters}
+                manualOverrideCount={manualOverrides.size}
+                colorProfile={colorProfile}
+                onChangeColorProfile={setColorProfile}
+                lightingMode={lightingMode}
+                onChangeLightingMode={setLightingMode}
+                canSolvePartial={canSolvePartial}
+                calibratedPalette={calibratedPalette}
+                onUpdateCalibration={setCalibratedPalette}
+                onResetCalibration={() => setCalibratedPalette({})}
+              />
+            </Suspense>
+          )}
         </div>
 
         {/* Layer 3: Full Interactive 2D Net Editor View — Full-Width rAF Ease-In-Out Slide */}
@@ -2869,6 +3064,7 @@ export default function App() {
           aria-hidden={stageView !== 'net'}
           className="absolute inset-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 bg-[var(--studio-canvas)] will-change-[transform,opacity]"
         >
+          {(visitedViews.net || stageView === 'net') && (
             <div className="mx-auto max-w-[920px] flex flex-col gap-6">
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
@@ -2980,20 +3176,22 @@ export default function App() {
 
               {/* Full-size Net */}
               <div className="py-2">
-                <CubeNet2D
-                  facelets={facelets}
-                  editable
-                  selectedColor={selectedBrush}
-                  onStickerClick={handleStickerClick}
-                  onRotateFace={handleRotateFace}
-                  onFillFace={handleFillFace}
-                  highlightedIndices={
-                    smartFix && smartFix.highlightIndices.length > 0
-                      ? new Set(smartFix.highlightIndices)
-                      : undefined
-                  }
-                  showLetters={showLetters}
-                />
+                <Suspense fallback={null}>
+                  <CubeNet2D
+                    facelets={facelets}
+                    editable
+                    selectedColor={selectedBrush}
+                    onStickerClick={handleStickerClick}
+                    onRotateFace={handleRotateFace}
+                    onFillFace={handleFillFace}
+                    highlightedIndices={
+                      smartFix && smartFix.highlightIndices.length > 0
+                        ? new Set(smartFix.highlightIndices)
+                        : undefined
+                    }
+                    showLetters={showLetters}
+                  />
+                </Suspense>
               </div>
 
               {/* Validation feedback */}
@@ -3009,6 +3207,7 @@ export default function App() {
                 )}
               </div>
           </div>
+          )}
         </div>
         {/* Layer 4: Ayee'sCube Trivia (100 EN + 100 VI facts, categorized & paginated) */}
         <div
@@ -3042,7 +3241,11 @@ export default function App() {
             </>
           )}
           <div className="relative z-10 w-full h-full">
-            <TriviaPage active={stageView === 'trivia'} />
+            {(visitedViews.trivia || stageView === 'trivia') && (
+              <Suspense fallback={null}>
+                <TriviaPage active={stageView === 'trivia'} />
+              </Suspense>
+            )}
           </div>
         </div>
       </main>
@@ -3084,11 +3287,15 @@ export default function App() {
       {showSplash && !checkingInitialUpdate && !updateBlockingSplash && (
         <SplashScreen onEnter={() => setShowSplash(false)} />
       )}
-      <AndroidUpdateBanner
-        preSplash={showSplash}
-        onInitialCheckComplete={() => setCheckingInitialUpdate(false)}
-        onBlockingChange={setUpdateBlockingSplash}
-      />
+      {isNativeAndroid && (
+        <Suspense fallback={null}>
+          <AndroidUpdateBanner
+            preSplash={showSplash}
+            onInitialCheckComplete={() => setCheckingInitialUpdate(false)}
+            onBlockingChange={setUpdateBlockingSplash}
+          />
+        </Suspense>
+      )}
       <OfflineIndicator />
     </div>
   );

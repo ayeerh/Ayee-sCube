@@ -1,5 +1,8 @@
-const TURN_SOUND_URL = '/assets/aistudio/rubix_cube_trun_f9a3d581.m4a';
-const AXIS_SOUND_URL = '/assets/aistudio/TURN_CUBE_EFX_4f94345f.m4a';
+import axisSoundUrl from '../assets/audio/cube-axis.m4a';
+import turnSoundUrl from '../assets/audio/cube-turn.m4a';
+
+const TURN_SOUND_URL = turnSoundUrl;
+const AXIS_SOUND_URL = axisSoundUrl;
 
 interface ClipCache {
   url: string;
@@ -7,6 +10,8 @@ interface ClipCache {
   buffer: AudioBuffer | null;
   decodePromise: Promise<AudioBuffer | null> | null;
   fallbackEl: HTMLAudioElement | null;
+  unavailable?: boolean;
+  decodeFailed?: boolean;
 }
 
 const turnClip: ClipCache = {
@@ -44,18 +49,35 @@ function getCtx(): AudioContext | null {
 }
 
 function fetchClipBytes(clip: ClipCache): Promise<ArrayBuffer | null> {
-  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+  if (clip.unavailable || typeof window === 'undefined' || typeof fetch === 'undefined') {
     return Promise.resolve(null);
   }
   if (!clip.bytesPromise) {
     clip.bytesPromise = fetch(clip.url)
-      .then((res) => (res.ok ? res.arrayBuffer() : null))
-      .catch(() => null);
+      .then(async (res) => {
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        // Reject HTTP errors and Vite/SPA HTML 404 fallbacks so decodeAudioData never receives HTML
+        if (!res.ok || contentType.includes('text/html')) {
+          clip.unavailable = true;
+          return null;
+        }
+        const buf = await res.arrayBuffer();
+        if (!buf || buf.byteLength < 128) {
+          clip.unavailable = true;
+          return null;
+        }
+        return buf;
+      })
+      .catch(() => {
+        clip.unavailable = true;
+        return null;
+      });
   }
   return clip.bytesPromise;
 }
 
 function ensureClipDecoded(ctx: AudioContext, clip: ClipCache): Promise<AudioBuffer | null> {
+  if (clip.unavailable || clip.decodeFailed) return Promise.resolve(null);
   if (clip.buffer) return Promise.resolve(clip.buffer);
   if (!clip.decodePromise) {
     clip.decodePromise = fetchClipBytes(clip)
@@ -67,6 +89,7 @@ function ensureClipDecoded(ctx: AudioContext, clip: ClipCache): Promise<AudioBuf
           clip.buffer = decoded;
           return decoded;
         } catch {
+          clip.decodeFailed = true;
           return null;
         }
       })
@@ -79,19 +102,11 @@ function ensureClipDecoded(ctx: AudioContext, clip: ClipCache): Promise<AudioBuf
 
 /** Prefetch & decode both face-turn and cube-axis sound clips on first gesture for zero latency. */
 export function preloadTurnSound(): void {
-  void fetchClipBytes(turnClip);
-  void fetchClipBytes(axisClip);
   const ctx = getCtx();
   if (ctx) {
     void ensureClipDecoded(ctx, turnClip);
     void ensureClipDecoded(ctx, axisClip);
   }
-}
-
-// Start fetching both tiny audio clips immediately on module load
-if (typeof window !== 'undefined') {
-  void fetchClipBytes(turnClip);
-  void fetchClipBytes(axisClip);
 }
 
 function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -163,18 +178,23 @@ function playSynthTurnFallback(ctx: AudioContext, opts?: TurnSoundOptions): void
   const now = ctx.currentTime;
   const jitter = (0.94 + Math.random() * 0.12) * (opts?.pitchBias ?? 1);
   const vol = opts?.volume ?? 1;
-  triggerPlasticClick(ctx, now, 3400 * jitter, 2.4, 0.16 * vol, 1450 * jitter, 920 * jitter, 0.04 * vol, 0.018);
-  triggerPlasticClick(
-    ctx,
-    now + 0.024,
-    2250 * jitter,
-    2.0,
-    0.20 * vol,
-    960 * jitter,
-    540 * jitter,
-    0.055 * vol,
-    0.026,
-  );
+  // Soft filtered ABS click only (zero tonal oscillator beep)
+  const noise = ctx.createBufferSource();
+  noise.buffer = getNoiseBuffer(ctx);
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(2100 * jitter, now);
+  filter.Q.setValueAtTime(1.4, now);
+
+  const nGain = ctx.createGain();
+  nGain.gain.setValueAtTime(0.11 * vol, now);
+  nGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.022);
+
+  noise.connect(filter);
+  filter.connect(nGain);
+  nGain.connect(ctx.destination);
+  noise.start(now);
+  noise.stop(now + 0.026);
 }
 
 function playDecodedClip(
@@ -198,6 +218,31 @@ function playDecodedClip(
   source.start(ctx.currentTime, 0, playDuration);
 }
 
+function playHtmlAudio(
+  clip: ClipCache,
+  baseGain: number,
+  opts?: TurnSoundOptions,
+  onError?: () => void,
+): void {
+  if (typeof Audio === 'undefined') {
+    onError?.();
+    return;
+  }
+  try {
+    if (!clip.fallbackEl) {
+      clip.fallbackEl = new Audio(clip.url);
+      clip.fallbackEl.preload = 'metadata';
+    }
+    const el = clip.fallbackEl.cloneNode(true) as HTMLAudioElement;
+    el.volume = Math.min(1, Math.max(0.2, baseGain * (opts?.volume ?? 1)));
+    void el.play().catch(() => {
+      onError?.();
+    });
+  } catch {
+    onError?.();
+  }
+}
+
 function playClip(
   clip: ClipCache,
   maxPlaySec: number,
@@ -206,34 +251,33 @@ function playClip(
   synthFallbackOnFail = true,
 ): void {
   const ctx = getCtx();
-  if (ctx) {
+  if (clip.unavailable) {
+    if (ctx && synthFallbackOnFail) playSynthTurnFallback(ctx, opts);
+    return;
+  }
+
+  if (ctx && !clip.decodeFailed) {
     if (clip.buffer) {
       playDecodedClip(ctx, clip.buffer, maxPlaySec, baseGain, opts);
       return;
     }
-    void ensureClipDecoded(ctx, clip);
-  }
-
-  if (typeof Audio !== 'undefined') {
-    try {
-      if (!clip.fallbackEl) {
-        clip.fallbackEl = new Audio(clip.url);
-        clip.fallbackEl.preload = 'auto';
+    void ensureClipDecoded(ctx, clip).then((decoded) => {
+      if (decoded) {
+        playDecodedClip(ctx, decoded, maxPlaySec, baseGain, opts);
+      } else if (!clip.unavailable) {
+        playHtmlAudio(clip, baseGain, opts, () => {
+          if (synthFallbackOnFail) playSynthTurnFallback(ctx, opts);
+        });
+      } else if (synthFallbackOnFail) {
+        playSynthTurnFallback(ctx, opts);
       }
-      const el = clip.fallbackEl.cloneNode(true) as HTMLAudioElement;
-      el.volume = Math.min(1, Math.max(0.2, baseGain * (opts?.volume ?? 1)));
-      void el.play().catch(() => {
-        if (ctx && synthFallbackOnFail) playSynthTurnFallback(ctx, opts);
-      });
-      return;
-    } catch {
-      // fall through
-    }
+    });
+    return;
   }
 
-  if (ctx && synthFallbackOnFail) {
-    playSynthTurnFallback(ctx, opts);
-  }
+  playHtmlAudio(clip, baseGain, opts, () => {
+    if (ctx && synthFallbackOnFail) playSynthTurnFallback(ctx, opts);
+  });
 }
 
 /** Play the face/slice rotation sound (rubix_cube_trun_f9a3d581.m4a). */

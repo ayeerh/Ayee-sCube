@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background-color:#090b10;color:#f4f6fb;">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -21,8 +21,22 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
-  <body>
-    <div id="root"></div>
+  <body style="background-color:#090b10;color:#f4f6fb;margin:0;">
+    <div id="root">
+      <div id="ayeescube-boot-fallback" style="display:none;min-height:100vh;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;text-align:center;">
+        <div style="max-width:340px;">
+          <p style="font-size:15px;font-weight:600;margin:0 0 8px;color:#f4f6fb;">Ayee'sCube is taking a moment to load</p>
+          <p style="font-size:13px;line-height:1.45;margin:0 0 16px;color:#9ca3af;">The preview sandbox briefly throttled module loading. Wait a couple of seconds and tap retry.</p>
+          <button type="button" onclick="window.location.reload()" style="background:#2563eb;color:#fff;border:none;border-radius:10px;padding:10px 18px;font-size:13px;font-weight:600;cursor:pointer;">Retry</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      window.setTimeout(function () {
+        var el = document.getElementById('ayeescube-boot-fallback');
+        if (el) el.style.display = 'flex';
+      }, 4500);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

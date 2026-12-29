@@ -1952,9 +1952,11 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
         const dot = THREE.MathUtils.clamp(_camStartDir.dot(_camGoalDir), -1, 1);
         camTotalAngle = Math.acos(dot);
 
-        // Skip tiny wobbles when the requested face is already facing the camera
-        const radiusChanged = Math.abs(camGoalRadius - camStartRadius) > 0.12;
-        if (camTotalAngle < 0.17 && !radiusChanged) {
+        // Skip tiny wobbles when already facing the target (use tighter threshold when resetting zoom too)
+        const radiusThreshold = targetRadius !== undefined ? 0.05 : 0.12;
+        const angleThreshold = targetRadius !== undefined ? 0.06 : 0.17;
+        const radiusChanged = Math.abs(camGoalRadius - camStartRadius) > radiusThreshold;
+        if (camTotalAngle < angleThreshold && !radiusChanged) {
           cameraTransitionActive = false;
           return;
         }

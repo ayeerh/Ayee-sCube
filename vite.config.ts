@@ -6,7 +6,16 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const pkg = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'),
+  ) as { version?: string };
+  const resolvedAppVersion = (process.env.VITE_APP_VERSION || pkg.version || '1.0.7').replace(/^v/i, '');
+
   return {
+    assetsInclude: ['**/*.m4a'],
+    define: {
+      __APP_VERSION__: JSON.stringify(resolvedAppVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -110,10 +119,20 @@ export default defineConfig(() => {
         },
       },
     ],
-    // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
-    // with HMR disabled cannot split React across mismatched .vite/deps hashes.
+    // Pre-bundle all heavy third-party deps at boot so lazy discovery never triggers
+    // full-page reloads (double HTTP bursts) or split React hashes in the dev sandbox.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'lucide-react',
+        'three',
+        'three/addons/controls/OrbitControls.js',
+        'three/addons/geometries/RoundedBoxGeometry.js',
+        'cubejs',
+        '@capacitor/core',
+      ],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

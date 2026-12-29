@@ -41,7 +41,7 @@ interface VersionManifestResponse {
 
 const DISMISSED_KEY = 'ayeescube_dismissed_android_update_v2';
 const CHECK_THROTTLE_MS = 15 * 1000;
-const INITIAL_GATE_TIMEOUT_MS = 1800;
+const INITIAL_GATE_TIMEOUT_MS = 2200;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA_PATTERN = /\b([0-9a-f]{40})\b/i;
 const VERSION_PATTERN = /v?(\d+\.\d+\.\d+)/i;
@@ -96,6 +96,19 @@ function setDismissedKey(key: string): void {
   }
 }
 
+function compareVersions(aRaw: string | null, bRaw: string | null): number {
+  const a = parseVersionParts(aRaw);
+  const b = parseVersionParts(bRaw);
+  if (!a && !b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  for (let i = 0; i < 3; i++) {
+    if (a[i] > b[i]) return 1;
+    if (a[i] < b[i]) return -1;
+  }
+  return 0;
+}
+
 function extractUpdateFromRelease(
   data: GitHubReleaseResponse,
   currentSha: string,
@@ -115,24 +128,32 @@ function extractUpdateFromRelease(
     body.match(VERSION_PATTERN);
   const remoteVersion = versionMatch ? versionMatch[1] : null;
 
-  const shaChanged = Boolean(remoteSha && currentSha && remoteSha !== currentSha);
+  // When both versions parse, never advertise an equal or older version even if commit SHA differs
+  const bothVersionsKnown = Boolean(parseVersionParts(remoteVersion) && parseVersionParts(currentVersion));
   const versionNewer = isVersionNewer(remoteVersion, currentVersion);
+  const shaChanged = Boolean(!bothVersionsKnown && remoteSha && currentSha && remoteSha !== currentSha);
 
-  if (!shaChanged && !versionNewer) {
+  if (!versionNewer && !shaChanged) {
     return null;
   }
 
   const assets = Array.isArray(data.assets) ? data.assets : [];
   const releaseAsset = assets.find(
-    (a) => a.name === 'AyeesCube-release.apk' && isSafeGitHubUrl(a.browser_download_url),
+    (a) =>
+      typeof a.name === 'string' &&
+      /release.*\.apk$/i.test(a.name) &&
+      isSafeGitHubUrl(a.browser_download_url),
   );
-  const debugAsset = assets.find(
-    (a) => a.name === 'AyeesCube-android.apk' && isSafeGitHubUrl(a.browser_download_url),
+  const apkAsset = assets.find(
+    (a) =>
+      typeof a.name === 'string' &&
+      a.name.toLowerCase().endsWith('.apk') &&
+      isSafeGitHubUrl(a.browser_download_url),
   );
   const fallbackUrl = isSafeGitHubUrl(data.html_url) ? data.html_url : '';
   const downloadUrl =
     releaseAsset?.browser_download_url ??
-    debugAsset?.browser_download_url ??
+    apkAsset?.browser_download_url ??
     fallbackUrl;
 
   if (!downloadUrl) return null;
@@ -211,7 +232,29 @@ export const AndroidUpdateBanner: React.FC<AndroidUpdateBannerProps> = ({
 
       const cacheBust = `t=${now}`;
 
-      // 1) Try GitHub Releases API (latest published release) using a simple CORS GET without custom headers
+      // 1) Query recent releases and pick the strictly highest semantic version with a valid APK
+      try {
+        const res = await fetch(
+          `https://api.github.com/repos/${repo}/releases?per_page=8&${cacheBust}`,
+        );
+        if (res.ok) {
+          const list = (await res.json()) as GitHubReleaseResponse[];
+          if (Array.isArray(list)) {
+            let best: UpdateInfo | null = null;
+            for (const rel of list) {
+              const candidate = extractUpdateFromRelease(rel, currentSha, currentVersion);
+              if (candidate && (!best || compareVersions(candidate.version, best.version) > 0)) {
+                best = candidate;
+              }
+            }
+            if (applyCandidate(best)) return;
+          }
+        }
+      } catch {
+        // continue to /releases/latest fallback
+      }
+
+      // 2) Fallback: check /releases/latest endpoint directly
       try {
         const res = await fetch(
           `https://api.github.com/repos/${repo}/releases/latest?${cacheBust}`,
@@ -220,24 +263,6 @@ export const AndroidUpdateBanner: React.FC<AndroidUpdateBannerProps> = ({
           const data = (await res.json()) as GitHubReleaseResponse;
           const candidate = extractUpdateFromRelease(data, currentSha, currentVersion);
           if (applyCandidate(candidate)) return;
-        }
-      } catch {
-        // continue to fallbacks
-      }
-
-      // 2) Fallback: fetch most recent non-draft release from /releases in case /latest pointer is stale
-      try {
-        const res = await fetch(
-          `https://api.github.com/repos/${repo}/releases?per_page=3&${cacheBust}`,
-        );
-        if (res.ok) {
-          const list = (await res.json()) as GitHubReleaseResponse[];
-          if (Array.isArray(list)) {
-            for (const rel of list) {
-              const candidate = extractUpdateFromRelease(rel, currentSha, currentVersion);
-              if (applyCandidate(candidate)) return;
-            }
-          }
         }
       } catch {
         // continue to CDN manifest fallback
