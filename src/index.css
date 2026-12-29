@@ -1,0 +1,288 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --studio-canvas: #111318;
+  --studio-surface: #1A1D24;
+  --studio-surface-subtle: #222630;
+  --studio-border: #2D323E;
+  --studio-ink: #F3F4F6;
+  --studio-ink-muted: #9CA3AF;
+  --studio-accent: #2563EB;
+  --studio-accent-hover: #1D4ED8;
+  color-scheme: dark;
+}
+
+:root:not(.dark) {
+  --studio-canvas: #EAEEF3;
+  --studio-surface: #FFFFFF;
+  --studio-surface-subtle: #F4F6F8;
+  --studio-border: #D8DEE6;
+  --studio-ink: #111827;
+  --studio-ink-muted: #525866;
+  --studio-accent: #1E40AF;
+  --studio-accent-hover: #1D4ED8;
+  color-scheme: light;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background-color: var(--studio-canvas);
+    color: var(--studio-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    font-family: inherit;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Completely hide scrollbars on horizontal touch strips (nav, turn buttons, step strip) */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Smooth hairline scrollbars for desktop panels */
+.subtle-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+.subtle-scroll::-webkit-scrollbar {
+  height: 4px;
+  width: 4px;
+}
+.subtle-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.subtle-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
+}
+.subtle-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* Safe-area inset helpers for installed mobile PWAs */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@keyframes shutterFlash {
+  0% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Smooth ease-in-out reveals for pages, docked panels, menus, and overlays */
+@keyframes pageEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.994);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes panelContentEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes menuPopEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes toastSlideDown {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes modalBackdropEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.page-enter {
+  animation: pageEnter 1.5s ease-in-out both;
+}
+
+.panel-content-enter {
+  animation: panelContentEnter 1.5s ease-in-out both;
+}
+
+.menu-enter {
+  transform-origin: top right;
+  animation: menuPopEnter 1.5s ease-in-out both;
+}
+
+.toast-enter {
+  animation: toastSlideDown 1.5s ease-in-out both;
+}
+
+.modal-backdrop-enter {
+  animation: modalBackdropEnter 1.5s ease-in-out both;
+}
+
+/* Ayee'sCube brand kinetic motion (splash orbital arcs, floating logo, editorial reveals) */
+@keyframes ayeeOrbitCW {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ayeeOrbitCCW {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes ayeeLogoLaunch {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ayeeLogoFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes ayeeFactSwap {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ayeeSheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+.ayee-orbit-cw {
+  animation: ayeeOrbitCW 26s linear infinite;
+}
+
+.ayee-orbit-ccw {
+  animation: ayeeOrbitCCW 34s linear infinite;
+}
+
+.ayee-logo-launch {
+  animation: ayeeLogoLaunch 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ayee-logo-float {
+  animation: ayeeLogoFloat 5.2s ease-in-out 0.9s infinite;
+}
+
+.ayee-fact-swap {
+  animation: ayeeFactSwap 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ayee-sheen-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.ayee-sheen-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.24),
+    transparent
+  );
+  transform: translateX(-120%) skewX(-18deg);
+  pointer-events: none;
+}
+
+.ayee-sheen-btn:hover::after {
+  animation: ayeeSheen 0.85s ease-out;
+}
+

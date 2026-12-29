@@ -1,0 +1,17 @@
+node_modules/
+build/
+dist/
+dev-dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.aistudio/
+
+# Troubleshooting screenshots & reference images (app logo lives in src/assets/ayeescube-logo.png)
+public/assets/aistudio/
+*screenshot*
+*Screenshot*
+WIN_*.jpg
+WIN_*.png

@@ -1,0 +1,6 @@
+{
+  "name": "Ayeebix — Rubik's Cube Scanner & Solver",
+  "description": "Scan each side of your Rubik's cube with your camera, inspect the live 3D model, and follow step-by-step optimal solving moves.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
