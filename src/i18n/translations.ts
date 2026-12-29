@@ -347,6 +347,13 @@ export interface Translations {
     solveCube: string;
     tryDemo: string;
     tryDemoTitle: string;
+    solutionReadyTitle: string;
+    solutionReadyBody: string;
+    viewSolution: string;
+    reviewScan: string;
+    cameraClosedTitle: string;
+    cameraClosedBody: string;
+    openCamera: string;
     errors: {
       acquireStream: string;
       policyBlocked: string;
@@ -818,6 +825,13 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
       solveCube: 'Solve Cube',
       tryDemo: 'Try Demo',
       tryDemoTitle: 'Fill a valid scrambled cube to try the 3D solver right away',
+      solutionReadyTitle: 'Solution is Ready',
+      solutionReadyBody: 'All 6 faces scanned and verified. Your camera has been closed.',
+      viewSolution: 'View Solution',
+      reviewScan: 'Review Scan',
+      cameraClosedTitle: 'Camera closed',
+      cameraClosedBody: 'All 6 faces are ready. Open the camera anytime to rescan a face.',
+      openCamera: 'Open Camera',
       errors: {
         acquireStream: 'Unable to acquire camera stream.',
         policyBlocked:
@@ -1296,6 +1310,13 @@ export const TRANSLATIONS: Record<AppLanguage, Translations> = {
       solveCube: 'Giải Khối Rubik',
       tryDemo: 'Thử Mẫu',
       tryDemoTitle: 'Nạp một thế trộn hợp lệ để thử ngay trình giải 3D',
+      solutionReadyTitle: 'Lời Giải Đã Sẵn Sàng',
+      solutionReadyBody: 'Đã quét và xác minh đủ 6 mặt. Camera đã được đóng.',
+      viewSolution: 'Xem Lời Giải',
+      reviewScan: 'Xem Lại Bản Quét',
+      cameraClosedTitle: 'Đã đóng camera',
+      cameraClosedBody: 'Đã quét đủ 6 mặt. Bạn có thể mở lại camera bất cứ lúc nào để quét lại.',
+      openCamera: 'Mở Camera',
       errors: {
         acquireStream: 'Không thể kết nối luồng camera.',
         policyBlocked:

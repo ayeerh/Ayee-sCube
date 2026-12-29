@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   BookOpen,
@@ -30,26 +30,28 @@ import { LanguageSwitcher } from './components/FlagIcons';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
+import { ViewErrorBoundary } from './components/ViewErrorBoundary';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const Cube3D = lazy(() =>
+const Cube3D = lazyWithRetry(() =>
   import('./components/Cube3D').then((m) => ({ default: m.Cube3D })),
 );
-const MoveDiagram = lazy(() =>
+const MoveDiagram = lazyWithRetry(() =>
   import('./components/MoveDiagram').then((m) => ({ default: m.MoveDiagram })),
 );
-const AndroidUpdateBanner = lazy(() =>
+const AndroidUpdateBanner = lazyWithRetry(() =>
   import('./components/AndroidUpdateBanner').then((m) => ({ default: m.AndroidUpdateBanner })),
 );
-const CameraScanner = lazy(() =>
+const CameraScanner = lazyWithRetry(() =>
   import('./components/CameraScanner').then((m) => ({ default: m.CameraScanner })),
 );
-const CubeNet2D = lazy(() =>
+const CubeNet2D = lazyWithRetry(() =>
   import('./components/CubeNet2D').then((m) => ({ default: m.CubeNet2D })),
 );
-const SkinPanel = lazy(() =>
+const SkinPanel = lazyWithRetry(() =>
   import('./components/SkinPanel').then((m) => ({ default: m.SkinPanel })),
 );
-const TriviaPage = lazy(() =>
+const TriviaPage = lazyWithRetry(() =>
   import('./components/TriviaPage').then((m) => ({ default: m.TriviaPage })),
 );
 import {
@@ -106,7 +108,7 @@ const RAW_APP_VERSION = String(
   .trim()
   .replace(/^v/i, '');
 const APP_BUILD_SHA = String(import.meta.env.VITE_APP_BUILD_SHA ?? '').trim().slice(0, 7);
-const APP_VERSION_LABEL = RAW_APP_VERSION ? `v${RAW_APP_VERSION}` : 'v1.0.7';
+const APP_VERSION_LABEL = RAW_APP_VERSION ? `v${RAW_APP_VERSION}` : 'v1.0.8';
 
 const SKIN_STORAGE_KEY = 'ayeescube_cube_skins_v1';
 
@@ -279,7 +281,7 @@ export default function App() {
       setStage3DReady(true);
       return;
     }
-    const id = window.setTimeout(() => setStage3DReady(true), 1200);
+    const id = window.setTimeout(() => setStage3DReady(true), 3200);
     return () => window.clearTimeout(id);
   }, [showSplash]);
   const [view, setView] = useState<AppView>('studio');
@@ -1862,7 +1864,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Clean Single-Line Nav Links (Desktop >=1024px; Phone & Tablet use bottom thumb nav bar) */}
-          <nav className="hidden lg:flex items-center gap-5 xl:gap-6" aria-label={t.nav.primaryAria}>
+          <nav className="hidden lg:flex items-center gap-4 xl:gap-6" aria-label={t.nav.primaryAria}>
             {navItems.map((item) => {
               const active = view === item.id;
               return (
@@ -2008,35 +2010,37 @@ export default function App() {
           )}
           {/* Full-Viewport 3D Cube Stage (never resized by drawers — optical centering animates inside WebGL) */}
           {stage3DReady && (
-            <Suspense fallback={null}>
-              <Cube3D
-                ref={cubeRef}
-                facelets={activeCubeState}
-                stickerIds={activeStickerIds}
-                skin={cubeSkin}
-                previewMove={view === 'guide' && isPlaying && playSpeed === 3 ? null : activeMoveNotation}
-                initialFace={view === 'guide' && !guideStarted ? solutionFocusFace : null}
-                autoFocusPreview={view === 'guide' && !(isPlaying && playSpeed === 3) && (guideStarted || !solutionFocusFace)}
-                showLetters={showLetters}
-                theme={activeTheme}
-                lighting3D={lighting3D}
-                soundEnabled={soundEnabled}
-                topObscuredPx={topObscuredPx}
-                bottomObscuredPx={bottomObscuredPx}
-                rightObscuredPx={rightObscuredPx}
-                allowSliceDrag={!isAnimating && is3DView}
-                onSliceDragStart={handleSliceDragStart}
-                onSliceDetent={handleSliceDetent}
-                onSliceTurnDecision={handleSliceTurnDecision}
-                onSliceTurnCommit={handleSliceTurnCommit}
-                onLockStateChange={setCubeLockState}
-                colorOverrides={
-                  useScannedColors && Object.keys(remappedColorHex).length > 0
-                    ? remappedColorHex
-                    : undefined
-                }
-              />
-            </Suspense>
+            <ViewErrorBoundary label="3D Studio">
+              <Suspense fallback={null}>
+                <Cube3D
+                  ref={cubeRef}
+                  facelets={activeCubeState}
+                  stickerIds={activeStickerIds}
+                  skin={cubeSkin}
+                  previewMove={view === 'guide' && isPlaying && playSpeed === 3 ? null : activeMoveNotation}
+                  initialFace={view === 'guide' && !guideStarted ? solutionFocusFace : null}
+                  autoFocusPreview={view === 'guide' && !(isPlaying && playSpeed === 3) && (guideStarted || !solutionFocusFace)}
+                  showLetters={showLetters}
+                  theme={activeTheme}
+                  lighting3D={lighting3D}
+                  soundEnabled={soundEnabled}
+                  topObscuredPx={topObscuredPx}
+                  bottomObscuredPx={bottomObscuredPx}
+                  rightObscuredPx={rightObscuredPx}
+                  allowSliceDrag={!isAnimating && is3DView}
+                  onSliceDragStart={handleSliceDragStart}
+                  onSliceDetent={handleSliceDetent}
+                  onSliceTurnDecision={handleSliceTurnDecision}
+                  onSliceTurnCommit={handleSliceTurnCommit}
+                  onLockStateChange={setCubeLockState}
+                  colorOverrides={
+                    useScannedColors && Object.keys(remappedColorHex).length > 0
+                      ? remappedColorHex
+                      : undefined
+                  }
+                />
+              </Suspense>
+            </ViewErrorBoundary>
           )}
 
           {/* Desktop (>=1024px) Wide-Stage Flanking Mini-Cubes — Centered Symmetrically Beside the Main Cube */}
@@ -3023,38 +3027,40 @@ export default function App() {
           className="absolute inset-0 bg-[var(--studio-canvas)] will-change-[transform,opacity]"
         >
           {(visitedViews.scanner || stageView === 'scanner') && (
-            <Suspense fallback={null}>
-              <CameraScanner
-                active={stageView === 'scanner'}
-                facelets={facelets}
-                scannedSamples={scannedSamples}
-                validation={validation}
-                onCaptureFace={handleCaptureFace}
-                onAutoBalance={handleAutoBalance}
-                onResetScan={handleResetScan}
-                onStickerClick={handleStickerClick}
-                onRotateFace={handleRotateFace}
-                smartFix={smartFix}
-                onApplySmartFix={handleApplySmartFix}
-                selectedBrush={selectedBrush}
-                onSelectBrush={setSelectedBrush}
-                onSolve={handleSolve}
-                onSolveSingleFace={handleSolveSingleFace}
-                onLoadSample={handleLoadSample}
-                solving={solving}
-                solveError={solveError}
-                showLetters={showLetters}
-                manualOverrideCount={manualOverrides.size}
-                colorProfile={colorProfile}
-                onChangeColorProfile={setColorProfile}
-                lightingMode={lightingMode}
-                onChangeLightingMode={setLightingMode}
-                canSolvePartial={canSolvePartial}
-                calibratedPalette={calibratedPalette}
-                onUpdateCalibration={setCalibratedPalette}
-                onResetCalibration={() => setCalibratedPalette({})}
-              />
-            </Suspense>
+            <ViewErrorBoundary label="Camera Scanner">
+              <Suspense fallback={null}>
+                <CameraScanner
+                  active={stageView === 'scanner'}
+                  facelets={facelets}
+                  scannedSamples={scannedSamples}
+                  validation={validation}
+                  onCaptureFace={handleCaptureFace}
+                  onAutoBalance={handleAutoBalance}
+                  onResetScan={handleResetScan}
+                  onStickerClick={handleStickerClick}
+                  onRotateFace={handleRotateFace}
+                  smartFix={smartFix}
+                  onApplySmartFix={handleApplySmartFix}
+                  selectedBrush={selectedBrush}
+                  onSelectBrush={setSelectedBrush}
+                  onSolve={handleSolve}
+                  onSolveSingleFace={handleSolveSingleFace}
+                  onLoadSample={handleLoadSample}
+                  solving={solving}
+                  solveError={solveError}
+                  showLetters={showLetters}
+                  manualOverrideCount={manualOverrides.size}
+                  colorProfile={colorProfile}
+                  onChangeColorProfile={setColorProfile}
+                  lightingMode={lightingMode}
+                  onChangeLightingMode={setLightingMode}
+                  canSolvePartial={canSolvePartial}
+                  calibratedPalette={calibratedPalette}
+                  onUpdateCalibration={setCalibratedPalette}
+                  onResetCalibration={() => setCalibratedPalette({})}
+                />
+              </Suspense>
+            </ViewErrorBoundary>
           )}
         </div>
 
@@ -3242,9 +3248,20 @@ export default function App() {
           )}
           <div className="relative z-10 w-full h-full">
             {(visitedViews.trivia || stageView === 'trivia') && (
-              <Suspense fallback={null}>
-                <TriviaPage active={stageView === 'trivia'} />
-              </Suspense>
+              <ViewErrorBoundary label={t.nav.trivia}>
+                <Suspense
+                  fallback={
+                    <div className="w-full h-full flex items-center justify-center p-6 text-sm text-[var(--studio-ink-muted)]">
+                      <span className="inline-flex items-center gap-2.5">
+                        <span className="w-4 h-4 rounded-full border-2 border-[var(--studio-border)] border-t-emerald-500 animate-spin" />
+                        <span>{t.nav.trivia}…</span>
+                      </span>
+                    </div>
+                  }
+                >
+                  <TriviaPage active={stageView === 'trivia'} />
+                </Suspense>
+              </ViewErrorBoundary>
             )}
           </div>
         </div>

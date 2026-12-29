@@ -224,10 +224,15 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
   const pendingReviewRef = useRef(pendingReview);
   pendingReviewRef.current = pendingReview;
 
+  const [solutionReadyOpen, setSolutionReadyOpen] = useState(false);
+  const lastAutoOfferedKeyRef = useRef<string>('');
+  const cubeStateKey = useMemo(() => facelets.join(''), [facelets]);
+
   const scannedCount = useMemo(
     () => SCAN_SEQUENCE.filter((f) => Boolean(scannedSamples[f])).length,
     [scannedSamples],
   );
+  const allScanned = scannedCount === 6;
   const scannedFacesMap = useMemo(() => {
     const map: Partial<Record<FaceKey, boolean>> = {};
     for (const f of SCAN_SEQUENCE) map[f] = Boolean(scannedSamples[f]);
@@ -377,6 +382,29 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
     [acquireStream, stopCamera],
   );
 
+  // Immediately close camera and automatically offer Solution is Ready once all 6 faces are valid
+  useEffect(() => {
+    if (scannedCount < 6) {
+      lastAutoOfferedKeyRef.current = '';
+      setSolutionReadyOpen(false);
+      return;
+    }
+    if (
+      active &&
+      allScanned &&
+      validation.valid &&
+      !validation.isSolved &&
+      lastAutoOfferedKeyRef.current !== cubeStateKey
+    ) {
+      lastAutoOfferedKeyRef.current = cubeStateKey;
+      stopCamera();
+      setCameraState('idle');
+      setPendingReview(null);
+      setLoadedPhoto(null);
+      setSolutionReadyOpen(true);
+    }
+  }, [active, allScanned, scannedCount, validation.valid, validation.isSolved, cubeStateKey, stopCamera]);
+
   useEffect(() => {
     if (!active) {
       const stopTimer = window.setTimeout(() => {
@@ -387,6 +415,18 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
         window.clearTimeout(stopTimer);
       };
     }
+    // Keep camera closed once all 6 faces are validly scanned and ready to solve
+    if (
+      solutionReadyOpen ||
+      (allScanned &&
+        validation.valid &&
+        !validation.isSolved &&
+        lastAutoOfferedKeyRef.current === cubeStateKey)
+    ) {
+      stopCamera();
+      setCameraState('idle');
+      return;
+    }
     const startTimer = window.setTimeout(() => {
       setVideoRotation(0);
       setVideoSize(null);
@@ -396,7 +436,17 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
       window.clearTimeout(startTimer);
       stopCamera();
     };
-  }, [active, facingMode, startCamera, stopCamera]);
+  }, [
+    active,
+    facingMode,
+    startCamera,
+    stopCamera,
+    solutionReadyOpen,
+    allScanned,
+    validation.valid,
+    validation.isSolved,
+    cubeStateKey,
+  ]);
 
   // Keep viewportSize synced so the reticle, live crop, and snapshot review match pixel-for-pixel
   useEffect(() => {
@@ -962,13 +1012,15 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
       } else if (e.code === 'Enter' && pendingReviewRef.current) {
         e.preventDefault();
         confirmPendingReview();
+      } else if (e.code === 'Escape' && solutionReadyOpen) {
+        setSolutionReadyOpen(false);
       } else if (e.code === 'Escape' && pendingReviewRef.current) {
         setPendingReview(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, cameraState, captureForReview, confirmPendingReview]);
+  }, [active, cameraState, captureForReview, confirmPendingReview, solutionReadyOpen]);
 
   const handleCopyUrl = async () => {
     try {
@@ -1020,7 +1072,6 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
 
   const meta = FACE_META[activeFace];
   const faceText = t.faces[activeFace];
-  const allScanned = scannedCount === 6;
   const showingReticle = (cameraState === 'active' || Boolean(loadedPhoto)) && !pendingReview;
   const reviewUncertainCount = pendingReview ? pendingReview.uncertain.filter(Boolean).length : 0;
   const isQuarterTurn = videoRotation === 90 || videoRotation === 270;
@@ -1310,6 +1361,41 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
                     : livePreview
                     ? t.scanner.reticleLiveLocked
                     : t.scanner.reticleAlign}
+                </div>
+              </div>
+            )}
+
+            {/* Idle / Closed Camera Overlay */}
+            {cameraState === 'idle' && !loadedPhoto && !pendingReview && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3.5 bg-[#111318] text-white px-6 text-center">
+                <div className="w-12 h-12 rounded-full bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400">
+                  {allScanned && validation.valid && !validation.isSolved ? (
+                    <Check className="w-6 h-6" />
+                  ) : (
+                    <CameraOff className="w-6 h-6 text-white/70" />
+                  )}
+                </div>
+                <div className="max-w-sm space-y-1">
+                  <p className="text-sm font-semibold">{t.scanner.cameraClosedTitle}</p>
+                  <p className="text-xs leading-relaxed text-white/70">{t.scanner.cameraClosedBody}</p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => startCamera(facingMode)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-white/15 border border-white/25 px-4 py-2 text-xs font-semibold text-white hover:bg-white/25 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    {t.scanner.openCamera}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/5 px-3.5 py-2 text-xs font-medium text-white/90 hover:bg-white/15 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {t.scanner.uploadFacePhoto}
+                  </button>
                 </div>
               </div>
             )}
@@ -1979,6 +2065,78 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
           </div>
         </aside>
       </div>
+
+      {/* Automatic Solution Ready Modal after all 6 faces are validly scanned */}
+      {solutionReadyOpen && active && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="solution-ready-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+          onClick={() => setSolutionReadyOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-md rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-surface)] shadow-2xl p-6 flex flex-col items-center text-center gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setSolutionReadyOpen(false)}
+              aria-label={t.scanner.reviewScan}
+              className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-[var(--studio-ink-muted)] hover:text-[var(--studio-ink)] hover:bg-[var(--studio-surface-subtle)] transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-12 h-12 rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+              <Check className="w-6 h-6" strokeWidth={2.5} />
+            </div>
+
+            <div className="space-y-1.5">
+              <h3
+                id="solution-ready-title"
+                className="text-xl font-bold tracking-tight text-[var(--studio-ink)]"
+              >
+                {t.scanner.solutionReadyTitle}
+              </h3>
+              <p className="text-sm text-[var(--studio-ink-muted)] leading-relaxed">
+                {t.scanner.solutionReadyBody}
+              </p>
+            </div>
+
+            <div className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface-subtle)] p-3 flex items-center justify-center">
+              <CubeNet2D
+                facelets={facelets}
+                editable={false}
+                showLetters={showLetters}
+                compact
+              />
+            </div>
+
+            <div className="w-full flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSolutionReadyOpen(false);
+                  onSolve();
+                }}
+                disabled={solving}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                <Sparkles className="w-4 h-4" />
+                {solving ? t.scanner.solving : t.scanner.viewSolution}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSolutionReadyOpen(false)}
+                className="inline-flex items-center justify-center rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-subtle)] px-4 py-2.5 text-sm font-medium text-[var(--studio-ink)] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {t.scanner.reviewScan}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

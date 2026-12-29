@@ -9,7 +9,7 @@ export default defineConfig(() => {
   const pkg = JSON.parse(
     fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'),
   ) as { version?: string };
-  const resolvedAppVersion = (process.env.VITE_APP_VERSION || pkg.version || '1.0.7').replace(/^v/i, '');
+  const resolvedAppVersion = (process.env.VITE_APP_VERSION || pkg.version || '1.0.8').replace(/^v/i, '');
 
   return {
     assetsInclude: ['**/*.m4a'],
@@ -58,7 +58,7 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,m4a}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2,m4a}'],
           globIgnores: [
             '**/assets/aistudio/image_*',
             '**/assets/aistudio/screenshot_*',
