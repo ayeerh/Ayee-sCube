@@ -80,7 +80,7 @@ export const AndroidUpdateBanner: React.FC = () => {
 
       try {
         const res = await fetch(
-          `https://api.github.com/repos/${repo}/releases/tags/latest-android`,
+          `https://api.github.com/repos/${repo}/releases/latest`,
           {
             headers: { Accept: 'application/vnd.github+json' },
             cache: 'no-store',

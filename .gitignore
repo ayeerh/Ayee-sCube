@@ -9,8 +9,9 @@ coverage/
 !.env.example
 .aistudio/
 
-# Troubleshooting screenshots & reference images (app logo lives in src/assets/ayeescube-logo.png)
-public/assets/aistudio/
+# Troubleshooting screenshots & reference images (keep turn audio tracked)
+public/assets/aistudio/*
+!public/assets/aistudio/rubix_cube_trun_f9a3d581.m4a
 *screenshot*
 *Screenshot*
 WIN_*.jpg

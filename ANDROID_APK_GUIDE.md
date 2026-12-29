@@ -26,7 +26,7 @@ The workflow automatically builds an installable debug APK with zero secrets nee
 
 ## Built-In "New Update Available" Prompt
 
-- Inside the **Android APK**, the app automatically checks your GitHub Releases (`latest-android`) when opened online (it stays silent on web/PWA, offline, or private repos).
+- Inside the **Android APK**, the app automatically checks your latest GitHub Release when opened online (it stays silent on web/PWA, offline, or private repos).
 - Whenever a newer push finishes building on GitHub, Android users see a **"New update available"** card with a one-tap **Download APK** button.
 - Because the **PWA** uses automatic background updates, web users always receive updates immediately with no prompt or reinstall needed.
 - **Tip for seamless in-place updates:** Without signing secrets configured, each GitHub Actions run generates a fresh debug key, so Android may ask you to uninstall the old debug APK before installing a newer one. Adding the free signing secrets above once lets every future update install right over the existing app while keeping saved data.

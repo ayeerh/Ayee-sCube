@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import ayeescubeLogo from '../assets/ayeescube-logo.png';
+import { preloadTurnSound } from '../cube/audio';
 import { TRIVIA_CATEGORIES, TRIVIA_FACTS } from '../data/triviaData';
 import { useI18n } from '../i18n/LanguageContext';
 import { LanguageSwitcher } from './FlagIcons';
@@ -40,6 +41,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onEnter }) => {
 
   const handleEnter = () => {
     if (leaving) return;
+    preloadTurnSound();
     setLeaving(true);
     window.setTimeout(() => {
       onEnter();

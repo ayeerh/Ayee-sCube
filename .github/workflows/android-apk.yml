@@ -98,15 +98,17 @@ jobs:
           if-no-files-found: error
 
       - name: Publish downloadable APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest-android
-          name: Latest Android APK (v1.0.${{ github.run_number }})
-          body: |
-            Download **`AyeesCube-android.apk`** on your Android phone and tap to install.
-            Version: `v1.0.${{ github.run_number }}`
-            Commit: `${{ github.sha }}`
-          prerelease: false
-          files: AyeesCube-*.apk
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            TAG="${TAG}-r${{ github.run_attempt }}"
+          fi
+          NOTES="Download **\`AyeesCube-android.apk\`** on your Android phone and tap to install."$'\n'"Version: \`${TAG}\`"$'\n'"Commit: \`${{ github.sha }}\`"
+          # Upload APK assets to a draft release first, then publish (required when Immutable Releases are enabled)
+          gh release create "$TAG" AyeesCube-*.apk \
+            --title "Latest Android APK (${TAG})" \
+            --notes "$NOTES" \
+            --draft
+          gh release edit "$TAG" --draft=false --latest
