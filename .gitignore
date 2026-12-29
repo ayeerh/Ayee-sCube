@@ -9,9 +9,10 @@ coverage/
 !.env.example
 .aistudio/
 
-# Troubleshooting screenshots & reference images (keep turn audio tracked)
+# Troubleshooting screenshots & reference images (keep turn & axis audio tracked)
 public/assets/aistudio/*
 !public/assets/aistudio/rubix_cube_trun_f9a3d581.m4a
+!public/assets/aistudio/TURN_CUBE_EFX_4f94345f.m4a
 *screenshot*
 *Screenshot*
 WIN_*.jpg

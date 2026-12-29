@@ -11,11 +11,18 @@ import {
   type CubeSkinState,
 } from '../cube/skinTexture';
 import { useI18n } from '../i18n/LanguageContext';
+import { playCubeAxisSound } from '../cube/audio';
 import { UI_TRANSITION_MS } from '../hooks/useSmoothTransition';
+
+export type CubeAnimateCameraMode = 'tutorial' | 'speed' | 'none';
 
 export interface Cube3DHandle {
   /** Animate a single move notation (e.g. "R", "U'", "F2"). Resolves when settled. */
-  animateMove: (notation: string, durationMs?: number) => Promise<void>;
+  animateMove: (
+    notation: string,
+    durationMs?: number,
+    cameraMode?: CubeAnimateCameraMode | boolean,
+  ) => Promise<void>;
   /** Smoothly orbit camera on a sphere to frame a specific face in 3/4 POV (or snap immediately). */
   focusFace: (face: FaceKey, immediate?: boolean) => void;
   /** Smoothly orbit camera to the opposite 3/4 back view showing Yellow (D), Blue (B), and Orange (L). */
@@ -72,6 +79,8 @@ interface Cube3DProps {
   bottomObscuredPx?: number;
   /** Optional right sidebar width (px) overlapping the stage so cube smoothly centers in visible area without WebGL resize. */
   rightObscuredPx?: number;
+  /** Play distinct whole-cube axis rotation sound effect when rotating the cube in 3D space. */
+  soundEnabled?: boolean;
   /** Class name for sizing wrapper. */
   className?: string;
 }
@@ -119,8 +128,10 @@ const _lightUp = new THREE.Vector3();
 const _quatA = new THREE.Quaternion();
 const _camStartDir = new THREE.Vector3();
 const _camGoalDir = new THREE.Vector3();
+const _speedGoalDir = new THREE.Vector3();
 const _camStartTarget = new THREE.Vector3();
 const _camAxis = new THREE.Vector3();
+const _dragCurDir = new THREE.Vector3();
 
 function createRoundedTileGeometry(size: number, radius: number, depth: number): THREE.ExtrudeGeometry {
   const half = size / 2;
@@ -910,6 +921,8 @@ interface ActiveTurn {
   targetAngle: number;
   elapsed: number;
   duration: number;
+  startPerf?: number;
+  magneticSnap?: boolean;
   resolve: () => void;
 }
 
@@ -937,6 +950,7 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       topObscuredPx = 0,
       bottomObscuredPx = 0,
       rightObscuredPx = 0,
+      soundEnabled = true,
       className = '',
     },
     ref,
@@ -1000,25 +1014,31 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
     bottomObscuredRef.current = bottomObscuredPx;
     const rightObscuredRef = useRef(rightObscuredPx);
     rightObscuredRef.current = rightObscuredPx;
+    const soundEnabledRef = useRef(soundEnabled);
+    soundEnabledRef.current = soundEnabled;
 
     const apiRef = useRef<{
-      applyFacelets: (next: CubeFacelets) => void;
+      applyFacelets: (next: CubeFacelets, onlyWhenIdle?: boolean) => void;
       applyTheme: (nextTheme: StudioThemeOption) => void;
       applyLighting: (enabled: boolean) => void;
       replaceSkinTextures: (nextMap: Map<number, THREE.CanvasTexture>) => void;
       getMaxAnisotropy: () => number;
       setPreviewArrow: (move: string | null) => void;
       setViewInsets: (topPx: number, bottomPx: number, rightPx: number, immediate?: boolean) => void;
-      animateMove: (notation: string, durationMs?: number) => Promise<void>;
+      animateMove: (
+        notation: string,
+        durationMs?: number,
+        cameraMode?: CubeAnimateCameraMode | boolean,
+      ) => Promise<void>;
       focusFace: (face: FaceKey, immediate?: boolean) => void;
       focusBack: () => void;
       resetCamera: () => void;
       snapToState: (next: CubeFacelets, nextStickerIds?: number[]) => void;
     } | null>(null);
 
-    // Sync facelets, sticker IDs, and remapped sticker colors into existing 3D materials without rebuilding WebGL
+    // Sync facelets, sticker IDs, and remapped sticker colors into existing 3D materials without disturbing an in-flight burst turn
     useEffect(() => {
-      apiRef.current?.applyFacelets(facelets);
+      apiRef.current?.applyFacelets(facelets, true);
     }, [facelets, showLetters, colorOverrides, stickerIds]);
 
     useEffect(() => {
@@ -1069,9 +1089,13 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
     }, [previewMove]);
 
     useImperativeHandle(ref, () => ({
-      animateMove: (notation: string, durationMs?: number) => {
+      animateMove: (
+        notation: string,
+        durationMs?: number,
+        cameraMode?: CubeAnimateCameraMode | boolean,
+      ) => {
         if (!apiRef.current) return Promise.resolve();
-        return apiRef.current.animateMove(notation, durationMs);
+        return apiRef.current.animateMove(notation, durationMs, cameraMode);
       },
       focusFace: (face: FaceKey, immediate?: boolean) => apiRef.current?.focusFace(face, immediate),
       focusBack: () => apiRef.current?.focusBack(),
@@ -1551,7 +1575,8 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       };
 
       // Reset all cubies to canonical lattice and apply authoritative facelet colors + photo skin tiles
-      const applyFacelets = (state: CubeFacelets) => {
+      const applyFacelets = (state: CubeFacelets, onlyWhenIdle = false) => {
+        if (onlyWhenIdle && activeTurn) return;
         const useLetters = showLettersRef.current;
         const ids = stickerIdsRef.current;
         for (const c of cubies) {
@@ -1578,6 +1603,7 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
       let renderDirty = false;
       let activeTurn: ActiveTurn | null = null;
       let cameraTransitionActive = false;
+      let speedOrbitActive = false;
       let camTransElapsed = 0;
       let camTransDuration = 360;
       let camStartRadius = baseCamRadius;
@@ -1614,7 +1640,20 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
         frameId = window.setTimeout(poll, 6);
       }
 
+      let bodySpringActive = false;
+      const bodyRot = new THREE.Vector3();
+      const bodyRotVel = new THREE.Vector3();
+      const bodyPos = new THREE.Vector3();
+      const bodyPosVel = new THREE.Vector3();
+
       const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+      // Fast magnetic cube detent: brisk whip reaching subtle ~1.8° kiss past 90° around t=0.78 then snapping cleanly back to 1.0
+      const easeMagneticSnap = (t: number) => {
+        if (t >= 1) return 1;
+        const base = 1 - Math.pow(1 - t, 2.65);
+        const overshoot = Math.sin(Math.PI * Math.pow(t, 1.5)) * 0.022 * Math.sin(t * Math.PI);
+        return base + overshoot;
+      };
       const easeInOutCubic = (t: number) =>
         t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
@@ -1657,9 +1696,14 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
           let needsMore = false;
 
           if (activeTurn) {
-            activeTurn.elapsed += dt * 1000;
+            activeTurn.elapsed =
+              activeTurn.startPerf !== undefined
+                ? now - activeTurn.startPerf
+                : activeTurn.elapsed + dt * 1000;
             const rawT = Math.min(1, activeTurn.elapsed / activeTurn.duration);
-            const eased = easeOutCubic(rawT);
+            const eased = activeTurn.magneticSnap
+              ? easeMagneticSnap(rawT)
+              : easeOutCubic(rawT);
             const curAngle = THREE.MathUtils.lerp(
               activeTurn.startAngle,
               activeTurn.targetAngle,
@@ -1668,6 +1712,44 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
             activeTurn.pivot.setRotationFromAxisAngle(activeTurn.axisVec, curAngle);
             if (rawT >= 1) {
               finishActiveTurn(activeTurn);
+            } else {
+              needsMore = true;
+            }
+          }
+
+          if (bodySpringActive) {
+            const springK = 220;
+            const springD = 22;
+            bodyRotVel.x += (-springK * bodyRot.x - springD * bodyRotVel.x) * dt;
+            bodyRotVel.y += (-springK * bodyRot.y - springD * bodyRotVel.y) * dt;
+            bodyRotVel.z += (-springK * bodyRot.z - springD * bodyRotVel.z) * dt;
+            bodyRot.addScaledVector(bodyRotVel, dt);
+            bodyRot.x = THREE.MathUtils.clamp(bodyRot.x, -0.075, 0.075);
+            bodyRot.y = THREE.MathUtils.clamp(bodyRot.y, -0.085, 0.085);
+            bodyRot.z = THREE.MathUtils.clamp(bodyRot.z, -0.075, 0.075);
+
+            bodyPosVel.x += (-springK * bodyPos.x - springD * bodyPosVel.x) * dt;
+            bodyPosVel.y += (-springK * bodyPos.y - springD * bodyPosVel.y) * dt;
+            bodyPosVel.z += (-springK * bodyPos.z - springD * bodyPosVel.z) * dt;
+            bodyPos.addScaledVector(bodyPosVel, dt);
+            bodyPos.clampLength(0, 0.07);
+
+            cubeRoot.rotation.set(bodyRot.x, bodyRot.y, bodyRot.z);
+            cubeRoot.position.copy(bodyPos);
+
+            const settled =
+              bodyRot.lengthSq() < 1e-6 &&
+              bodyRotVel.lengthSq() < 1e-5 &&
+              bodyPos.lengthSq() < 1e-6 &&
+              bodyPosVel.lengthSq() < 1e-5;
+            if (settled) {
+              bodyRot.set(0, 0, 0);
+              bodyRotVel.set(0, 0, 0);
+              bodyPos.set(0, 0, 0);
+              bodyPosVel.set(0, 0, 0);
+              cubeRoot.rotation.set(0, 0, 0);
+              cubeRoot.position.set(0, 0, 0);
+              bodySpringActive = false;
             } else {
               needsMore = true;
             }
@@ -1700,6 +1782,41 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
               curInsetScale = goalInsetScale;
               viewInsetActive = false;
             } else {
+              needsMore = true;
+            }
+          }
+
+          if (speedOrbitActive) {
+            _vec3A.copy(camera.position).sub(controls.target);
+            const curLen = _vec3A.length();
+            const radius = THREE.MathUtils.clamp(
+              curLen > 1e-4 ? curLen : effectiveDefaultRadius,
+              controls.minDistance,
+              controls.maxDistance,
+            );
+            if (curLen > 1e-4) _vec3A.divideScalar(curLen);
+            else _vec3A.copy(DEFAULT_CAM_DIR);
+
+            const dot = THREE.MathUtils.clamp(_vec3A.dot(_speedGoalDir), -1, 1);
+            const angle = Math.acos(dot);
+            if (angle < 0.008) {
+              camera.position.copy(_speedGoalDir).multiplyScalar(radius);
+              controls.target.set(0, 0, 0);
+              speedOrbitActive = false;
+            } else {
+              if (dot < -0.995) {
+                _camAxis.crossVectors(_vec3A, UP_AXIS);
+                if (_camAxis.lengthSq() < 1e-4) _camAxis.copy(FALLBACK_AXIS);
+                _camAxis.normalize();
+              } else {
+                _camAxis.crossVectors(_vec3A, _speedGoalDir).normalize();
+              }
+              // Smooth athletic chase rate: swings cube cleanly on its axis across faces (~150-220ms) while letting triggers flow naturally
+              const stepFrac = 1 - Math.exp(-7.2 * dt);
+              _quatA.setFromAxisAngle(_camAxis, angle * stepFrac);
+              _vec3A.applyQuaternion(_quatA);
+              camera.position.copy(_vec3A).multiplyScalar(radius);
+              controls.target.lerp(ORIGIN, stepFrac);
               needsMore = true;
             }
           }
@@ -1757,9 +1874,41 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
         });
       }
 
-      controls.addEventListener('change', requestRender);
+      let dragOrbitActive = false;
+      let lastAxisSoundMs = 0;
+      const lastDragDir = new THREE.Vector3();
+
+      const triggerAxisSound = (angleRad: number, minCooldownMs = 170, pitchBias = 1) => {
+        if (isMini || !soundEnabledRef.current) return;
+        const nowMs = performance.now();
+        if (nowMs - lastAxisSoundMs < minCooldownMs) return;
+        lastAxisSoundMs = nowMs;
+        playCubeAxisSound(true, {
+          pitchBias,
+          volume: THREE.MathUtils.clamp(0.55 + angleRad * 0.2, 0.55, 0.96),
+        });
+      };
+
+      controls.addEventListener('change', () => {
+        if (dragOrbitActive && !isMini) {
+          _dragCurDir.copy(camera.position).sub(controls.target).normalize();
+          const dot = THREE.MathUtils.clamp(lastDragDir.dot(_dragCurDir), -1, 1);
+          const dragAngle = Math.acos(dot);
+          if (dragAngle >= 0.36) {
+            lastDragDir.copy(_dragCurDir);
+            triggerAxisSound(dragAngle, 240, 0.98 + Math.min(0.08, dragAngle * 0.05));
+          }
+        }
+        requestRender();
+      });
       controls.addEventListener('start', () => {
         cameraTransitionActive = false;
+        speedOrbitActive = false;
+        dragOrbitActive = true;
+        lastDragDir.copy(camera.position).sub(controls.target).normalize();
+      });
+      controls.addEventListener('end', () => {
+        dragOrbitActive = false;
       });
 
       // Orbit smoothly along the sphere around the cube (never clipping through it)
@@ -1768,6 +1917,7 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
         targetRadius?: number,
         immediate = false,
       ) => {
+        speedOrbitActive = false;
         _vec3A.copy(camera.position).sub(controls.target);
         const curLen = _vec3A.length();
         camStartRadius = THREE.MathUtils.clamp(
@@ -1809,6 +1959,10 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
           return;
         }
 
+        if (camTotalAngle >= 0.25) {
+          triggerAxisSound(camTotalAngle, 160, camTotalAngle > 1.8 ? 0.95 : 1.0);
+        }
+
         if (dot < -0.995) {
           // Antipodal 180° sweep (e.g. F <-> B or U <-> D): pick a stable perpendicular axis
           _camAxis.crossVectors(_camStartDir, UP_AXIS);
@@ -1833,13 +1987,35 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
         startCameraOrbit(FACE_VIEW_DIRS[face], undefined, immediate);
       };
 
-      const animateMove = (notation: string, durationMs = 280): Promise<void> => {
+      const speedChaseFace = (face: FaceKey) => {
+        cameraTransitionActive = false;
+        _speedGoalDir.copy(FACE_VIEW_DIRS[face]).normalize();
+        _vec3A.copy(camera.position).sub(controls.target).normalize();
+        const dot = THREE.MathUtils.clamp(_vec3A.dot(_speedGoalDir), -1, 1);
+        const angle = Math.acos(dot);
+        if (angle >= 0.42) {
+          triggerAxisSound(angle, 180, 1.06);
+        }
+        speedOrbitActive = true;
+      };
+
+      const animateMove = (
+        notation: string,
+        durationMs = 280,
+        cameraMode: CubeAnimateCameraMode | boolean = 'tutorial',
+      ): Promise<void> => {
         const parsed = parseMove(notation);
         if (!parsed) return Promise.resolve();
         cancelActiveTurn();
 
-        // Automatically bring the turning face into camera POV so back/side/bottom moves are always visible
-        focusFace(parsed.face);
+        const mode: CubeAnimateCameraMode =
+          cameraMode === true ? 'none' : cameraMode === false ? 'tutorial' : cameraMode;
+
+        if (mode === 'tutorial') {
+          focusFace(parsed.face);
+        } else if (mode === 'speed') {
+          speedChaseFace(parsed.face);
+        }
 
         const { axis, layer, axisVec, angle } = getMoveAxisAndAngle(parsed.face, parsed.turns);
         const layerCubies = cubies.filter((c) => Math.round(c.homeCoords[axis]) === layer);
@@ -1853,7 +2029,28 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
         // Hide arrow during the actual slice rotation for ultra-clean visual feedback
         if (previewArrow) previewArrow.visible = false;
 
+        // Caller controls exact ergonomic timing in 'speed'/'none'; tutorial mode weights 180° turns
+        const turnDuration =
+          mode === 'tutorial' && parsed.turns === 2 ? durationMs * 1.25 : durationMs;
+
+        // Subtle tactile hand-torque reaction + ergonomic grip tilt during Speed Solve turns
+        if (!isMini && durationMs <= 180) {
+          const turnDir = Math.sign(angle) || 1;
+          const weight = parsed.turns === 2 ? 1.25 : 1.0;
+          const torqueAmp = 0.24 * weight;
+          bodyRotVel.addScaledVector(axisVec, -turnDir * torqueAmp);
+          // Slight ergonomic wrist lean when reaching for L/B/D faces so two-handed speedcubing reads naturally
+          if (parsed.face === 'L') bodyRotVel.y += 0.22;
+          else if (parsed.face === 'B') bodyRotVel.x -= 0.24;
+          else if (parsed.face === 'F') bodyRotVel.z -= turnDir * 0.12;
+          else if (parsed.face === 'D') bodyRotVel.x += 0.14;
+          bodyPosVel.y -= 0.14 * weight;
+          bodyPosVel.x += (parsed.face === 'R' ? -0.09 : parsed.face === 'L' ? 0.09 : 0);
+          bodySpringActive = true;
+        }
+
         return new Promise<void>((resolve) => {
+          const startNow = performance.now();
           activeTurn = {
             pivot,
             cubies: layerCubies,
@@ -1861,13 +2058,15 @@ export const Cube3D = React.forwardRef<Cube3DHandle, Cube3DProps>(
             startAngle: 0,
             targetAngle: angle,
             elapsed: 0,
-            duration: parsed.turns === 2 ? durationMs * 1.25 : durationMs,
+            duration: turnDuration,
+            startPerf: durationMs <= 180 ? startNow : undefined,
+            magneticSnap: !isMini && durationMs <= 180,
             resolve: () => {
               if (previewArrow) previewArrow.visible = true;
               resolve();
             },
           };
-          lastTickTime = performance.now();
+          lastTickTime = startNow;
           requestRender();
         });
       };

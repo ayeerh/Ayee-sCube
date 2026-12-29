@@ -43,6 +43,7 @@ import {
 } from './hooks/useSmoothTransition';
 import { useI18n } from './i18n/LanguageContext';
 import { playCaptureSound, playDetentTick, playSolvedChord, playTurnSound } from './cube/audio';
+import { buildSpeedSolvePlan } from './cube/speedSolveProfile';
 import {
   type CalibratedPalette,
   normalizeScannedColorToHex,
@@ -940,14 +941,23 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, [speedRunning]);
 
-  // Step-by-step solve playback controls (calm tutorial pace, or blazing ~10 TPS in Speed mode)
+  // Step-by-step solve playback controls (calm tutorial pace, or blazing sub-2s World-Record pace in Speed mode)
   const stepForward = useCallback(async () => {
     if (isAnimatingRef.current || !solutionStartState) return;
     const cur = stepIndexRef.current;
     if (cur >= solutionMoves.length) return;
     const notation = solutionMoves[cur];
     const isSpeedMode = playSpeed === 3;
-    const duration = isSpeedMode ? 95 : playSpeed === 0.5 ? 1500 : playSpeed === 1.5 ? 650 : 1000;
+    const isDouble = notation.endsWith('2');
+    const duration = isSpeedMode
+      ? isDouble
+        ? 104
+        : 72
+      : playSpeed === 0.5
+      ? 1500
+      : playSpeed === 1.5
+      ? 650
+      : 1000;
 
     if (isSpeedMode && cur === 0 && speedStartPerfRef.current === null && speedAccumMsRef.current === 0) {
       startSpeedTimer();
@@ -957,10 +967,14 @@ export default function App() {
     isAnimatingRef.current = true;
     setIsAnimating(true);
     playTurnSound(soundEnabled);
-    await Promise.all([
-      cubeRef.current?.animateMove(notation, duration),
-      nextMiniCubeRef.current?.animateMove(notation, duration),
-    ]);
+    if (isSpeedMode) {
+      await cubeRef.current?.animateMove(notation, duration, 'speed');
+    } else {
+      await Promise.all([
+        cubeRef.current?.animateMove(notation, duration),
+        nextMiniCubeRef.current?.animateMove(notation, duration),
+      ]);
+    }
     if (!isMountedRef.current) return;
     const nextIdx = cur + 1;
     const nextState = applyMoves(solutionStartState, solutionMoves.slice(0, nextIdx));
@@ -1000,15 +1014,28 @@ export default function App() {
     const moveToUndo = solutionMoves[cur - 1];
     const undoNotation = invertMove(moveToUndo);
     const prevIdx = cur - 1;
-    const duration = playSpeed === 3 ? 95 : playSpeed === 0.5 ? 1300 : playSpeed === 1.5 ? 580 : 900;
+    const duration =
+      playSpeed === 3
+        ? undoNotation.endsWith('2')
+          ? 104
+          : 72
+        : playSpeed === 0.5
+        ? 1300
+        : playSpeed === 1.5
+        ? 580
+        : 900;
 
     isAnimatingRef.current = true;
     setIsAnimating(true);
     playTurnSound(soundEnabled);
-    await Promise.all([
-      cubeRef.current?.animateMove(undoNotation, duration),
-      prevMiniCubeRef.current?.animateMove(undoNotation, duration),
-    ]);
+    if (playSpeed === 3) {
+      await cubeRef.current?.animateMove(undoNotation, duration, 'speed');
+    } else {
+      await Promise.all([
+        cubeRef.current?.animateMove(undoNotation, duration),
+        prevMiniCubeRef.current?.animateMove(undoNotation, duration),
+      ]);
+    }
     if (!isMountedRef.current) return;
     const prevState = applyMoves(solutionStartState, solutionMoves.slice(0, prevIdx));
     const prevIds = applyMovesToArray(
@@ -1072,7 +1099,7 @@ export default function App() {
           : 380;
       const stepDuration =
         playSpeed === 3
-          ? 85
+          ? 28
           : Math.round(baseStepMs * (playSpeed === 0.5 ? 1.35 : playSpeed === 1.5 ? 0.72 : 1));
 
       sequenceAbortRef.current = false;
@@ -1086,7 +1113,7 @@ export default function App() {
           const notation =
             dir === 1 ? solutionMoves[cur] : invertMove(solutionMoves[cur - 1]);
           playTurnSound(soundEnabled);
-          await cubeRef.current?.animateMove(notation, stepDuration);
+          await cubeRef.current?.animateMove(notation, stepDuration, playSpeed === 3 ? 'none' : 'tutorial');
           if (!isMountedRef.current) return;
           cur += dir;
           const nextState = applyMoves(solutionStartState, solutionMoves.slice(0, cur));
@@ -1120,7 +1147,7 @@ export default function App() {
             if (isMountedRef.current && !sequenceAbortRef.current) {
               setIsPlaying(true);
             }
-          }, playSpeed === 3 ? 120 : solutionFocusFace ? 900 : 600);
+          }, playSpeed === 3 ? 16 : solutionFocusFace ? 900 : 600);
         } else if (cur === solutionMoves.length && !playAfter && !sequenceAbortRef.current) {
           playSolvedChord(soundEnabled);
         }
@@ -1133,8 +1160,117 @@ export default function App() {
     [pauseSpeedTimer, playSpeed, resetSpeedTimer, solutionFocusFace, solutionIsPartial, solutionMoves, solutionStartState, solutionStartStickerIds, soundEnabled],
   );
 
-  // Automatic playback timer for Solve Guide — tight ~10 TPS loop in Speed mode, generous reading gaps otherwise
+  // Continuous zero-gap World-Record-pace Speed Solve loop (sub-2.0s / ~15-19 TPS with zero React/rAF inter-move stalls)
   useEffect(() => {
+    if (playSpeed !== 3 || !isPlaying || view !== 'guide' || !solutionStartState) {
+      return;
+    }
+    let cur = stepIndexRef.current;
+    if (cur >= solutionMoves.length) {
+      setIsPlaying(false);
+      pauseSpeedTimer();
+      return;
+    }
+
+    let cancelled = false;
+    playAbortRef.current = false;
+
+    const runBurst = async () => {
+      while (isAnimatingRef.current && !cancelled && !playAbortRef.current && isMountedRef.current) {
+        await new Promise((r) => window.setTimeout(r, 12));
+      }
+      if (cancelled || playAbortRef.current || !isMountedRef.current) return;
+
+      cur = stepIndexRef.current;
+      if (cur >= solutionMoves.length) {
+        setIsPlaying(false);
+        pauseSpeedTimer();
+        return;
+      }
+
+      isAnimatingRef.current = true;
+      setIsAnimating(true);
+      setGuideStarted(true);
+      startSpeedTimer();
+
+      const startIds = solutionStartStickerIds ?? createSolvedStickerIds();
+      const speedPlan = buildSpeedSolvePlan(solutionMoves);
+      try {
+        while (
+          cur < solutionMoves.length &&
+          !cancelled &&
+          !playAbortRef.current &&
+          isMountedRef.current
+        ) {
+          const step = speedPlan[cur] ?? {
+            notation: solutionMoves[cur],
+            turnDurationMs: 74,
+            pauseBeforeMs: 0,
+            pitchBias: 1,
+            volume: 0.9,
+          };
+          if (step.pauseBeforeMs > 0) {
+            await new Promise((r) => window.setTimeout(r, step.pauseBeforeMs));
+            if (cancelled || playAbortRef.current || !isMountedRef.current) break;
+          }
+          playTurnSound(soundEnabled, { pitchBias: step.pitchBias, volume: step.volume });
+          await cubeRef.current?.animateMove(step.notation, step.turnDurationMs, 'speed');
+          if (!isMountedRef.current) return;
+
+          cur += 1;
+          if (cur === solutionMoves.length) {
+            pauseSpeedTimer();
+          }
+          const appliedSlice = solutionMoves.slice(0, cur);
+          const nextState = applyMoves(solutionStartState, appliedSlice);
+          const nextIds = applyMovesToArray(startIds, appliedSlice);
+          cubeRef.current?.snapToState(nextState, nextIds);
+          prevMiniCubeRef.current?.snapToState(nextState, nextIds);
+          nextMiniCubeRef.current?.snapToState(nextState, nextIds);
+          stepIndexRef.current = cur;
+          setGuideFacelets(nextState);
+          setGuideStickerIds(nextIds);
+          if (!solutionIsPartial) {
+            setFacelets(nextState);
+            setStickerIds(nextIds);
+          }
+          setStepIndex(cur);
+        }
+
+        if (cur === solutionMoves.length && isMountedRef.current && !cancelled && !playAbortRef.current) {
+          pauseSpeedTimer();
+          playSolvedChord(soundEnabled);
+          setIsPlaying(false);
+        }
+      } finally {
+        isAnimatingRef.current = false;
+        if (isMountedRef.current) setIsAnimating(false);
+      }
+    };
+
+    void runBurst();
+
+    return () => {
+      cancelled = true;
+      playAbortRef.current = true;
+      pauseSpeedTimer();
+    };
+  }, [
+    isPlaying,
+    pauseSpeedTimer,
+    playSpeed,
+    solutionIsPartial,
+    solutionMoves,
+    solutionStartState,
+    solutionStartStickerIds,
+    soundEnabled,
+    startSpeedTimer,
+    view,
+  ]);
+
+  // Tutorial step-by-step playback timer for Solve Guide (0.5x / 1x / 1.5x reading paces)
+  useEffect(() => {
+    if (playSpeed === 3) return;
     if (!isPlaying || view !== 'guide') {
       if (speedStartPerfRef.current !== null && !isAnimatingRef.current) {
         pauseSpeedTimer();
@@ -1146,21 +1282,9 @@ export default function App() {
       pauseSpeedTimer();
       return;
     }
-    if (playSpeed === 3) {
-      startSpeedTimer();
-    }
     if (isAnimating) return;
 
     playAbortRef.current = false;
-    if (playSpeed === 3) {
-      const rafId = requestAnimationFrame(() => {
-        if (!playAbortRef.current) {
-          stepForward();
-        }
-      });
-      return () => cancelAnimationFrame(rafId);
-    }
-
     const gap = playSpeed === 0.5 ? 2200 : playSpeed === 1.5 ? 850 : 1400;
     const timer = window.setTimeout(() => {
       if (!playAbortRef.current) {
@@ -1169,7 +1293,7 @@ export default function App() {
     }, stepIndex === 0 ? 1100 : gap);
 
     return () => window.clearTimeout(timer);
-  }, [isAnimating, isPlaying, pauseSpeedTimer, playSpeed, solutionMoves.length, startSpeedTimer, stepForward, stepIndex, view]);
+  }, [isAnimating, isPlaying, pauseSpeedTimer, playSpeed, solutionMoves.length, stepForward, stepIndex, view]);
 
   // Global keyboard shortcuts (non-intrusive)
   useEffect(() => {
@@ -1462,10 +1586,10 @@ export default function App() {
     }
 
     const durationMs =
-      Math.abs(delta) > container.clientWidth * 0.6
+      playSpeed >= 3
+        ? 115
+        : Math.abs(delta) > container.clientWidth * 0.6
         ? 340
-        : playSpeed >= 3
-        ? 170
         : playSpeed >= 1.5
         ? 220
         : 280;
@@ -1708,12 +1832,13 @@ export default function App() {
             facelets={activeCubeState}
             stickerIds={activeStickerIds}
             skin={cubeSkin}
-            previewMove={activeMoveNotation}
+            previewMove={view === 'guide' && isPlaying && playSpeed === 3 ? null : activeMoveNotation}
             initialFace={view === 'guide' && !guideStarted ? solutionFocusFace : null}
-            autoFocusPreview={view === 'guide' && (guideStarted || !solutionFocusFace)}
+            autoFocusPreview={view === 'guide' && !(isPlaying && playSpeed === 3) && (guideStarted || !solutionFocusFace)}
             showLetters={showLetters}
             theme={activeTheme}
             lighting3D={lighting3D}
+            soundEnabled={soundEnabled}
             topObscuredPx={topObscuredPx}
             bottomObscuredPx={bottomObscuredPx}
             rightObscuredPx={rightObscuredPx}
