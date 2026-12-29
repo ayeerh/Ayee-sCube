@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   BookOpen,
   Box,
@@ -154,6 +155,13 @@ function loadSavedStickerIds(): number[] {
 
 export default function App() {
   const { lang, t } = useI18n();
+  const [checkingInitialUpdate, setCheckingInitialUpdate] = useState<boolean>(() => {
+    const isAndroid =
+      Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    return isAndroid && isOnline;
+  });
+  const [updateBlockingSplash, setUpdateBlockingSplash] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const [view, setView] = useState<AppView>('studio');
   const stageView = view;
@@ -2935,8 +2943,20 @@ export default function App() {
         </div>
       </nav>
 
-      {showSplash && <SplashScreen onEnter={() => setShowSplash(false)} />}
-      <AndroidUpdateBanner />
+      {(checkingInitialUpdate || updateBlockingSplash) && showSplash && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-[105] bg-[#090b10]"
+        />
+      )}
+      {showSplash && !checkingInitialUpdate && !updateBlockingSplash && (
+        <SplashScreen onEnter={() => setShowSplash(false)} />
+      )}
+      <AndroidUpdateBanner
+        preSplash={showSplash}
+        onInitialCheckComplete={() => setCheckingInitialUpdate(false)}
+        onBlockingChange={setUpdateBlockingSplash}
+      />
       <OfflineIndicator />
     </div>
   );

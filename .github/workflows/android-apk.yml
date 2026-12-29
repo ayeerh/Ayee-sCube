@@ -60,6 +60,27 @@ jobs:
           echo "Ensuring platform-tools and platforms;android-${COMPILE_SDK} are installed..."
           "$SDKMANAGER" "platform-tools" "platforms;android-${COMPILE_SDK}" || true
 
+      - name: Restore consistent debug signing key (for seamless APK updates)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: ayeescube-debug-keystore-v1
+
+      - name: Ensure debug keystore exists
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Build debug APK (always works free, no secrets needed)
         working-directory: android
         run: |
@@ -105,9 +126,21 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             TAG="${TAG}-r${{ github.run_attempt }}"
           fi
-          NOTES="Download **\`AyeesCube-android.apk\`** on your Android phone and tap to install."$'\n'"Version: \`${TAG}\`"$'\n'"Commit: \`${{ github.sha }}\`"
-          # Upload APK assets to a draft release first, then publish (required when Immutable Releases are enabled)
-          gh release create "$TAG" AyeesCube-*.apk \
+          APK_ASSET="AyeesCube-android.apk"
+          if [ -f "AyeesCube-release.apk" ]; then
+            APK_ASSET="AyeesCube-release.apk"
+          fi
+          cat > version.json <<EOF
+          {
+            "version": "1.0.${{ github.run_number }}",
+            "tag": "${TAG}",
+            "sha": "${{ github.sha }}",
+            "downloadUrl": "https://github.com/${{ github.repository }}/releases/download/${TAG}/${APK_ASSET}"
+          }
+          EOF
+          NOTES="Download **\`${APK_ASSET}\`** on your Android phone and tap to install."$'\n'"Version: \`${TAG}\`"$'\n'"Commit: \`${{ github.sha }}\`"
+          # Upload APK assets + version.json to a draft release first, then publish (required when Immutable Releases are enabled)
+          gh release create "$TAG" AyeesCube-*.apk version.json \
             --title "Latest Android APK (${TAG})" \
             --notes "$NOTES" \
             --draft
